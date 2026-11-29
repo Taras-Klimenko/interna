@@ -4,6 +4,9 @@ import { CATALOG } from '../catalog/catalog';
 import { useEditorStore } from '../store/editorStore';
 import { useWorldStore } from '../store/worldStore';
 import { Notice } from './Notice';
+import { RoomPlanEditor } from './RoomPlanEditor';
+import { useUiStore } from '../store/uiStore';
+import { roomCount, roomName, roomSurfaces } from '../scene/roomPlan';
 import { FLOOR_STYLES, WALL_STYLES, floorStyle, surfacePreview, wallStyle, type SurfaceStyle } from '../scene/roomStyles';
 
 const NARROW = '(max-width: 767px)';
@@ -23,6 +26,7 @@ export function EditorPanel() {
   const selected = useWorldStore((s) => s.world.objects.find((o) => o.id === selectedId) ?? null);
   const resetRoom = useWorldStore((s) => s.resetRoom);
   const [collapsed, setCollapsed] = useState(isNarrow);
+  const [tab, setTab] = useState<'furniture' | 'room'>('furniture');
 
   // Клавиши режима расстановки.
   useEffect(() => {
@@ -44,7 +48,7 @@ export function EditorPanel() {
   };
 
   const onReset = () => {
-    if (window.confirm('Вернуть стартовую расстановку? Текущая расстановка пропадёт.')) {
+    if (window.confirm('Вернуть стартовую комнату? Размер, форма, другие комнаты и текущая расстановка пропадут.')) {
       cancel();
       useEditorStore.getState().select(null);
       resetRoom();
@@ -72,6 +76,16 @@ export function EditorPanel() {
         </button>
 
         <div id="editor-panel-body" className="panel-body" hidden={collapsed}>
+          <div className="chip-row editor-tabs" role="tablist" aria-label="Что менять">
+            <button type="button" role="tab" className="chip" aria-selected={tab === 'furniture'} aria-pressed={tab === 'furniture'} onClick={() => setTab('furniture')}>
+              Мебель
+            </button>
+            <button type="button" role="tab" className="chip" aria-selected={tab === 'room'} aria-pressed={tab === 'room'} onClick={() => setTab('room')}>
+              Комната
+            </button>
+          </div>
+
+          {tab === 'furniture' && (
           <section className="panel-section">
             <h3>Каталог</h3>
             <ul className="catalog">
@@ -91,15 +105,24 @@ export function EditorPanel() {
               ))}
             </ul>
           </section>
+          )}
 
+          {tab === 'room' && (
+          <>
           <section className="panel-section">
-            <h3>Комната</h3>
+            <h3>Размер и форма</h3>
+            <RoomPlanEditor />
+          </section>
+          <section className="panel-section">
+            <h3>Отделка</h3>
             <RoomStylePickers />
             <button type="button" className="chip" onClick={onReset}>
               Сбросить комнату
             </button>
-            <p className="panel-note">Расстановка сохраняется в этом браузере автоматически.</p>
+            <p className="panel-note">Всё сохраняется автоматически.</p>
           </section>
+          </>
+          )}
         </div>
       </aside>
 
@@ -134,13 +157,38 @@ export function EditorPanel() {
 
 /** Выбор пола и обоев: образцы с настоящим узором. */
 function RoomStylePickers() {
-  const floor = floorStyle(useWorldStore((s) => s.world.room.floor));
-  const wall = wallStyle(useWorldStore((s) => s.world.room.wall));
-  const setRoomStyle = useWorldStore((s) => s.setRoomStyle);
+  const room = useWorldStore((s) => s.world.room);
+  const setRoomInfo = useWorldStore((s) => s.setRoomInfo);
+  const focus = useUiStore((s) => s.focusRoom);
+  const count = roomCount(room);
+  // Выбрана комната в переключателе — отделываем её; весь дом — первую.
+  const index = focus !== null && focus < count ? focus : 0;
+  const surfaces = roomSurfaces(room, index);
   return (
     <>
-      <StylePicker label="Пол" styles={FLOOR_STYLES} current={floor} onPick={(id) => setRoomStyle({ floor: id })} />
-      <StylePicker label="Стены" styles={WALL_STYLES} current={wall} onPick={(id) => setRoomStyle({ wall: id })} />
+      {count > 1 && (
+        <>
+          <div className="chip-row plan-kinds" role="group" aria-label="Какую комнату отделываем">
+            {Array.from({ length: count }, (_, i) => (
+              <button key={i} type="button" className="chip chip-small" aria-pressed={i === index} onClick={() => useUiStore.getState().setFocusRoom(i)}>
+                {roomName(room, i)}
+              </button>
+            ))}
+          </div>
+          <input
+            key={index}
+            className="panel-input room-name"
+            defaultValue={roomName(room, index)}
+            onChange={(e) => setRoomInfo(index, { name: e.target.value })}
+            onBlur={(e) => (e.target.value = roomName(useWorldStore.getState().world.room, index))}
+            maxLength={30}
+            aria-label="Название комнаты"
+            spellCheck={false}
+          />
+        </>
+      )}
+      <StylePicker label="Пол" styles={FLOOR_STYLES} current={floorStyle(surfaces.floor)} onPick={(id) => setRoomInfo(index, { floor: id })} />
+      <StylePicker label="Стены" styles={WALL_STYLES} current={wallStyle(surfaces.wall)} onPick={(id) => setRoomInfo(index, { wall: id })} />
     </>
   );
 }

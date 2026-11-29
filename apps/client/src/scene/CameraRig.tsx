@@ -1,8 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
+import { Vector3 } from 'three';
 import { CameraControls, CameraControlsImpl } from '@react-three/drei';
 import { useUiStore } from '../store/uiStore';
 import { useEditorStore } from '../store/editorStore';
+import { useWorldStore } from '../store/worldStore';
+import { footprintCenter, roomScale } from './grid';
+import { houseOf } from './roomPlan';
+import { viewCenter } from './wallView';
 
 const { ACTION } = CameraControlsImpl;
 
@@ -10,12 +15,14 @@ const QUARTER = Math.PI / 2;
 /** Камера смотрит на комнату «из угла»: азимут 45° + k·90°. */
 const CORNER_OFFSET = Math.PI / 4;
 const START = { distance: 15.5, polar: 0.96 };
-const TARGET: [number, number, number] = [0, 0.3, 0];
+/** Камера смотрит чуть выше пола. */
+const TARGET_HEIGHT = 0.3;
+const target = new Vector3();
 /** На узких экранах (телефон в портретной ориентации) комнату ограничивает ширина: отодвигаем камеру. */
 const NARROW_FIT = 13;
 
-function fitDistance(aspect: number) {
-  return Math.max(START.distance, NARROW_FIT / aspect);
+function fitDistance(aspect: number, scale: number) {
+  return Math.max(START.distance, NARROW_FIT / aspect) * scale;
 }
 
 /**
@@ -30,14 +37,23 @@ export function setCameraRotateLock(controls: CameraControlsImpl, locked: boolea
 
 /**
  * Камера-диорама: вращение мышью вокруг комнаты, Q/E — поворот на 90° к следующему углу,
- * колесо — приближение. Сдвига (pan) нет, камера всегда смотрит в центр комнаты.
+ * колесо — приближение. Сдвига (pan) нет, камера смотрит в центр дома или выбранной комнаты.
  */
 export function CameraRig() {
   const ref = useRef<CameraControlsImpl>(null);
   const rotateRequest = useUiStore((s) => s.rotateRequest);
   const rotateLocked = useEditorStore((s) => s.draft !== null || s.grab !== null);
   const aspect = useThree((s) => s.size.width / Math.max(1, s.size.height));
-  const startDistance = useRef(fitDistance(aspect)).current;
+  const plan = useWorldStore((s) => s.world.room);
+  const focusRoom = useUiStore((s) => s.focusRoom);
+  // Выбрали комнату — камера смотрит на её середину и подъезжает; иначе — на весь дом.
+  const area = focusRoom === null ? undefined : houseOf(plan).rooms[focusRoom];
+  const houseScale = roomScale(plan.size);
+  const scale = area ? roomScale(area) : houseScale;
+  const center = area ? footprintCenter(area, area, plan.size) : { x: 0, z: 0 };
+  const lastScale = useRef(scale);
+  const startDistance = useRef(fitDistance(aspect, scale)).current;
+  const startCenter = useRef(center).current;
 
   useEffect(() => {
     const controls = ref.current;
@@ -46,13 +62,34 @@ export function CameraRig() {
     const { polar } = START;
     const horizontal = distance * Math.sin(polar);
     controls.setLookAt(
-      TARGET[0] + horizontal * Math.sin(CORNER_OFFSET),
-      TARGET[1] + distance * Math.cos(polar),
-      TARGET[2] + horizontal * Math.cos(CORNER_OFFSET),
-      ...TARGET,
+      startCenter.x + horizontal * Math.sin(CORNER_OFFSET),
+      TARGET_HEIGHT + distance * Math.cos(polar),
+      startCenter.z + horizontal * Math.cos(CORNER_OFFSET),
+      startCenter.x,
+      TARGET_HEIGHT,
+      startCenter.z,
       false,
     );
-  }, [startDistance]);
+  }, [startDistance, startCenter]);
+
+  useEffect(() => {
+    void ref.current?.moveTo(center.x, TARGET_HEIGHT, center.z, true);
+  }, [center.x, center.z]);
+
+  // Какие стены загораживают комнату, решается по направлению от этой точки к камере.
+  useFrame(() => {
+    ref.current?.getTarget(target);
+    viewCenter.x = target.x;
+    viewCenter.z = target.z;
+  });
+
+  // Комнату сделали больше или меньше — камера отъезжает или подъезжает во столько же раз.
+  useEffect(() => {
+    const controls = ref.current;
+    if (!controls || scale === lastScale.current) return;
+    void controls.dollyTo((controls.distance * scale) / lastScale.current, true);
+    lastScale.current = scale;
+  }, [scale]);
 
   useEffect(() => {
     const controls = ref.current;
@@ -66,7 +103,7 @@ export function CameraRig() {
       ref={ref}
       makeDefault
       minDistance={7}
-      maxDistance={Math.max(20, startDistance * 1.25)}
+      maxDistance={Math.max(20 * houseScale, fitDistance(aspect, houseScale) * 1.25)}
       minPolarAngle={0.35}
       maxPolarAngle={1.2}
       smoothTime={0.3}

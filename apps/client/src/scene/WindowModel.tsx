@@ -9,7 +9,8 @@ import {
   type Mesh,
   type MeshBasicMaterial,
 } from 'three';
-import { CELL_SIZE, type ObjectDef, type Rotation } from '@interna/shared';
+import { CELL_SIZE, type ObjectDef } from '@interna/shared';
+import type { WallSide } from './wallView';
 import type { Look } from './PlacedObjectMesh';
 import { wallItemCenter } from '../editor/placement';
 import { liveLighting } from './DayLight';
@@ -31,8 +32,8 @@ const PATCH_STRENGTH = 0.32;
  * со временем суток (ночью — звёзды). Днём из окна на пол падает солнечное пятно.
  * Висит так же, как рамка: в клетках у стены, смотрит в комнату (+z).
  */
-export function WindowModel({ def, look, rotation }: { def: ObjectDef; look: Look; rotation: Rotation }) {
-  const { group, raycast } = useHideWithWall(rotation, look.ghost);
+export function WindowModel({ def, look, side }: { def: ObjectDef; look: Look; side: WallSide }) {
+  const { group, raycast } = useHideWithWall(side, look.ghost);
   const width = def.footprint.w * CELL_SIZE * 0.84;
   const height = def.height;
   const back = -def.footprint.h * CELL_SIZE * 0.5;

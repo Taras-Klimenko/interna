@@ -101,11 +101,11 @@ export function Character() {
     const { world } = useWorldStore.getState();
     const from = worldToCell(x, z, world.room.size);
     const goal = waypoints.current.at(-1)?.cell;
-    const blocked = buildOccupancy(world.room.size, world.objects);
+    const blocked = buildOccupancy(world.room, world.objects);
     const mine = worldToCell(player.x, player.z, world.room.size);
     if (!from || !goal || !mine) return;
     if (mine.x === goal.x && mine.z === goal.z) return; // вы стоите ровно там, куда он идёт: ждём
-    blocked[mine.z]![mine.x] = true;
+    blocked.cells[mine.z]![mine.x] = true;
     const cells = findPath(blocked, from, goal);
     if (!cells) return;
     const start = cellCenter(from, world.room.size);

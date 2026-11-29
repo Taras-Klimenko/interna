@@ -1,13 +1,38 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Grid } from '@react-three/drei';
-import { MathUtils, type Group, type MeshStandardMaterial, type Texture, type Vector3 } from 'three';
-import { CELL_SIZE, WALL_HEIGHT } from '@interna/shared';
+import {
+  BufferGeometry,
+  ExtrudeGeometry,
+  Float32BufferAttribute,
+  MathUtils,
+  Shape,
+  ShapeGeometry,
+  Vector2,
+  type Group,
+  type MeshStandardMaterial,
+} from 'three';
+import { CELL_SIZE, WALL_HEIGHT, type GridSize } from '@interna/shared';
 import { useWorldStore } from '../store/worldStore';
 import { useUiStore } from '../store/uiStore';
 import { useEditorStore } from '../store/editorStore';
+import { facingOf } from '../editor/placement';
 import { roomDimensions } from './grid';
-import { player } from './player';
+import {
+  DOOR_WIDTH,
+  INNER_WALL,
+  doorSegments,
+  floorOutline,
+  floorTest,
+  houseOf,
+  roomSurfaces,
+  wallLine,
+  wallSegments,
+  type Door,
+  type RoomPlan,
+  type WallEnd,
+  type WallSegment,
+} from './roomPlan';
+import { isWallLowered } from './wallView';
 import { liveLighting } from './DayLight';
 import { floorStyle, surfaceTexture, wallStyle, type SurfaceStyle } from './roomStyles';
 
@@ -23,76 +48,127 @@ const COLORS = {
 };
 
 /**
- * Копия общей текстуры пола или обоев с повтором под размер поверхности.
+ * Копия общей текстуры пола или обоев с повтором под размер поверхности (repeatX × repeatY раз).
  * Картинка у копий общая, так что копия почти ничего не стоит.
  */
-function useTiled(style: SurfaceStyle, width: number, height: number) {
+function useTiled(style: SurfaceStyle, repeatX: number, repeatY: number) {
   const texture = useMemo(() => {
     const copy = surfaceTexture(style).clone();
-    copy.repeat.set(width / style.tile, height / style.tile);
+    copy.repeat.set(repeatX, repeatY);
     return copy;
-  }, [style, width, height]);
+  }, [style, repeatX, repeatY]);
   useEffect(() => () => texture.dispose(), [texture]);
   return texture;
 }
 
+/** Контур комнаты, отодвинутый наружу на margin метров, — фигура для выдавливания: x — вправо, y — «от нас» (−z). */
+function planShape(plan: RoomPlan, margin: number, flip = 1) {
+  const { width, depth } = roomDimensions(plan.size);
+  const points = floorOutline(plan, margin / CELL_SIZE).map((p) => new Vector2(p.x * CELL_SIZE - width / 2, -flip * (p.z * CELL_SIZE - depth / 2)));
+  return new Shape(points);
+}
+
+/** Плита по контуру комнаты: верхняя грань на высоте top. */
+function slabGeometry(plan: RoomPlan, margin: number, thickness: number, top: number) {
+  return new ExtrudeGeometry(planShape(plan, margin), { depth: thickness, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, top - thickness, 0);
+}
+
 export function Room() {
-  const size = useWorldStore((s) => s.world.room.size);
-  const floor = floorStyle(useWorldStore((s) => s.world.room.floor));
-  const wall = wallStyle(useWorldStore((s) => s.world.room.wall));
+  const plan = useWorldStore((s) => s.world.room);
+  const { size, shape, layout } = plan;
+  const floor = floorStyle(plan.floor);
   // В режиме расстановки сетка видна всегда.
   const gridToggled = useUiStore((s) => s.showGrid);
   const editing = useEditorStore((s) => s.active);
   const firstPerson = useUiStore((s) => s.firstPerson);
   const showGrid = (gridToggled || editing) && !firstPerson;
-  const { width, depth } = roomDimensions(size);
-  const outerW = width + WALL_THICKNESS * 2;
-  const outerD = depth + WALL_THICKNESS * 2;
-  const floorMap = useTiled(floor, outerW, outerD);
-  const wallMapX = useTiled(wall, outerW, WALL_HEIGHT);
-  const wallMapZ = useTiled(wall, depth, WALL_HEIGHT);
+  // Координаты текстуры у выдавленной плиты — в метрах.
+  const floorMap = useTiled(floor, 1 / floor.tile, 1 / floor.tile);
 
-  // Линии сетки рисуются от начала координат; при нечётном размере комнаты сдвигаем на полклетки.
-  const gridOffsetX = (size.w % 2) * (CELL_SIZE / 2);
-  const gridOffsetZ = (size.h % 2) * (CELL_SIZE / 2);
+  const geometry = useMemo(() => {
+    const outline: RoomPlan = { size, shape, layout };
+    const house = houseOf(outline);
+    const openings = doorSegments(outline);
+    return {
+      outline,
+      doors: house.doors.map((door, i) => ({ door, side: openings[i * 2]! })),
+      openings,
+      rooms: house.rooms.length,
+      // Подставка диорамы и пол: под стенами тоже. Верхняя грань пола на y = 0.
+      base: slabGeometry(outline, WALL_THICKNESS + 0.1, BASE_HEIGHT, -FLOOR_THICKNESS),
+      floor: slabGeometry(outline, WALL_THICKNESS, FLOOR_THICKNESS, 0),
+      ceiling: new ShapeGeometry(planShape(outline, WALL_THICKNESS, -1)).rotateX(Math.PI / 2),
+      walls: wallSegments(outline),
+    };
+  }, [size, shape, layout]);
+  useEffect(
+    () => () => {
+      geometry.base.dispose();
+      geometry.floor.dispose();
+      geometry.ceiling.dispose();
+    },
+    [geometry],
+  );
 
   return (
     <group>
-      {/* Подставка диорамы */}
-      <mesh position={[0, -FLOOR_THICKNESS - BASE_HEIGHT / 2, 0]} receiveShadow>
-        <boxGeometry args={[outerW + 0.2, BASE_HEIGHT, outerD + 0.2]} />
+      <mesh geometry={geometry.base} receiveShadow>
         <meshStandardMaterial color={COLORS.base} roughness={0.9} />
       </mesh>
-
-      {/* Пол: верхняя грань на y = 0 */}
-      <mesh position={[0, -FLOOR_THICKNESS / 2, 0]} receiveShadow>
-        <boxGeometry args={[outerW, FLOOR_THICKNESS, outerD]} />
+      <mesh geometry={geometry.floor} receiveShadow>
         <meshStandardMaterial map={floorMap} roughness={0.75} />
       </mesh>
 
-      {showGrid && (
-        <Grid
-          position={[gridOffsetX, 0.003, gridOffsetZ]}
-          args={[width, depth]}
-          cellSize={CELL_SIZE}
-          cellThickness={0.6}
-          cellColor={COLORS.grid}
-          sectionSize={CELL_SIZE * 5}
-          sectionThickness={1}
-          sectionColor={COLORS.grid}
-          fadeDistance={60}
-        />
-      )}
+      {/* Первая комната — на общей плите, остальные — со своим полом поверх неё. */}
+      {Array.from({ length: geometry.rooms - 1 }, (_, i) => (
+        <RoomFloor key={i + 1} plan={geometry.outline} index={i + 1} style={floorStyle(roomSurfaces(plan, i + 1).floor)} />
+      ))}
+
+      {showGrid && <FloorGrid size={size} shape={shape} />}
 
       {/* Потолок нужен только изнутри: в диораме комната открыта сверху. */}
-      {firstPerson && <Ceiling width={outerW} depth={outerD} />}
+      {firstPerson && <Ceiling geometry={geometry.ceiling} />}
 
-      {/* Стены. inward — нормаль, смотрящая внутрь комнаты. */}
-      <Wall position={[0, -depth / 2 - WALL_THICKNESS / 2]} length={outerW} alongX inward={[0, 1]} map={wallMapX} />
-      <Wall position={[0, depth / 2 + WALL_THICKNESS / 2]} length={outerW} alongX inward={[0, -1]} map={wallMapX} />
-      <Wall position={[-width / 2 - WALL_THICKNESS / 2, 0]} length={depth} inward={[1, 0]} map={wallMapZ} />
-      <Wall position={[width / 2 + WALL_THICKNESS / 2, 0]} length={depth} inward={[-1, 0]} map={wallMapZ} />
+      {geometry.walls.map((segment) => (
+        <Wall key={`${segment.rotation}:${segment.row}:${segment.from}:${segment.to}:${segment.room}:${segment.other}`} segment={segment} size={size} style={wallStyle(roomSurfaces(plan, segment.room).wall)} />
+      ))}
+      {geometry.openings.map((segment) => (
+        <Wall key={`door:${segment.rotation}:${segment.row}:${segment.from}`} segment={segment} size={size} style={wallStyle(roomSurfaces(plan, segment.room).wall)} lintel />
+      ))}
+      {geometry.doors.map(({ door, side }) => (
+        <DoorCasing key={door.key} door={door} size={size} side={side} />
+      ))}
     </group>
+  );
+}
+
+/** Сетка по клеткам пола; каждая пятая линия заметнее. */
+function FloorGrid({ size, shape }: RoomPlan) {
+  const geometries = useMemo(() => {
+    const isFloor = floorTest({ size, shape });
+    const { width, depth } = roomDimensions(size);
+    const thin: number[] = [];
+    const bold: number[] = [];
+    const px = (x: number) => x * CELL_SIZE - width / 2;
+    const pz = (z: number) => z * CELL_SIZE - depth / 2;
+    for (let z = 0; z <= size.h; z++) {
+      for (let x = 0; x <= size.w; x++) {
+        // Линия рисуется, если хотя бы с одной её стороны пол.
+        if (isFloor(x, z) || isFloor(x - 1, z)) (x % 5 === 0 ? bold : thin).push(px(x), 0, pz(z), px(x), 0, pz(z + 1));
+        if (isFloor(x, z) || isFloor(x, z - 1)) (z % 5 === 0 ? bold : thin).push(px(x), 0, pz(z), px(x + 1), 0, pz(z));
+      }
+    }
+    return [thin, bold].map((points) => new BufferGeometry().setAttribute('position', new Float32BufferAttribute(points, 3)));
+  }, [size, shape]);
+  useEffect(() => () => geometries.forEach((item) => item.dispose()), [geometries]);
+  return (
+    <>
+      {geometries.map((item, i) => (
+        <lineSegments key={i} geometry={item} position={[0, 0.004, 0]} raycast={() => null}>
+          <lineBasicMaterial color={COLORS.grid} transparent opacity={i === 0 ? 0.35 : 0.6} depthWrite={false} />
+        </lineSegments>
+      ))}
+    </>
   );
 }
 
@@ -100,65 +176,146 @@ export function Room() {
  * Потолок смотрит вниз, и солнце сверху его не освещает: без подсветки он выходит тёмно-коричневым.
  * Днём подсвечиваем его, как будто свет отражается от пола, ночью подсветка почти гаснет и остаются лампы.
  */
-function Ceiling({ width, depth }: { width: number; depth: number }) {
+function Ceiling({ geometry }: { geometry: BufferGeometry }) {
   const material = useRef<MeshStandardMaterial>(null);
   useFrame(() => {
     if (material.current) material.current.emissiveIntensity = 0.06 + 0.4 * liveLighting.daylight;
   });
   return (
-    <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, WALL_HEIGHT, 0]} raycast={() => null}>
-      <planeGeometry args={[width, depth]} />
+    <mesh geometry={geometry} position={[0, WALL_HEIGHT, 0]} raycast={() => null}>
       <meshStandardMaterial ref={material} color="#f5eee4" emissive="#f3e6d4" roughness={0.95} />
     </mesh>
   );
 }
 
-/**
- * Спрятана ли стена с такой внутренней нормалью: камера с её внешней стороны.
- * Тем же правилом прячутся и висящие на стене предметы.
- */
-export function isWallHidden(cameraPosition: Vector3, inward: { x: number; z: number }) {
-  // Изнутри комнаты стены стоят всегда.
-  if (player.active) return false;
-  const len = Math.hypot(cameraPosition.x, cameraPosition.z) || 1;
-  const facing = (cameraPosition.x / len) * inward.x + (cameraPosition.z / len) * inward.z;
-  return facing < -0.25;
-}
-
-interface WallProps {
-  position: [number, number];
-  length: number;
-  alongX?: boolean;
-  inward: [number, number];
-  /** Обои с повтором под длину стены. */
-  map: Texture;
-}
+/** Высота дверного проёма. */
+const DOOR_HEIGHT = 2.1;
+/** Наличник двери. */
+const CASING = { width: 0.07, depth: 0.05, color: '#7a573f' };
 
 /**
- * Стена, которая опускается до плинтуса, когда камера оказывается снаружи от неё,
- * чтобы не загораживать комнату (как в The Sims). Работает при любом угле камеры.
+ * Сторона стены: внешняя стоит снаружи пола, у стены между комнатами — половина её толщины со своей стороны границы.
+ * Опускается до плинтуса, когда загораживает комнату (как в The Sims), — см. wallView. lintel — только перемычка над дверью.
  */
-function Wall({ position, length, alongX = false, inward, map }: WallProps) {
+function Wall({ segment, size, style, lintel = false }: { segment: WallSegment; size: GridSize; style: SurfaceStyle; lintel?: boolean }) {
   const ref = useRef<Group>(null);
+  const { rotation } = segment;
+  const inward = facingOf(rotation);
+  const alongX = rotation === 0 || rotation === 180;
+  const inner = segment.other >= 0;
+  const thickness = inner ? INNER_WALL / 2 : WALL_THICKNESS;
+
+  // Углы: в одних стена вдоль x продлевается на толщину, в других стена вдоль z укорачивается — без щелей и наложений.
+  const trim = (end: WallEnd) => {
+    if (end === 'flat') return 0;
+    const grows = inner ? end === 'inner' : end === 'outer';
+    if (grows) return alongX ? thickness : 0;
+    return alongX ? 0 : -thickness;
+  };
+  const { width, depth } = roomDimensions(size);
+  const origin = alongX ? -width / 2 : -depth / 2;
+  const start = segment.from * CELL_SIZE + origin - trim(segment.start);
+  const end = segment.to * CELL_SIZE + origin + trim(segment.end);
+  const length = end - start;
+  const line = wallLine(segment) * CELL_SIZE - (alongX ? depth : width) / 2;
+  const across = line + (alongX ? inward.z : inward.x) * (thickness / 2) * (inner ? 1 : -1);
+  const bottom = lintel ? DOOR_HEIGHT : 0;
+  const height = WALL_HEIGHT - bottom;
+  const map = useTiled(style, length / style.tile, height / style.tile);
 
   useFrame(({ camera }, delta) => {
     const group = ref.current;
     if (!group) return;
-    const hidden = isWallHidden(camera.position, { x: inward[0], z: inward[1] });
-    const target = hidden ? CUTAWAY_HEIGHT / WALL_HEIGHT : 1;
+    const target = isWallLowered(camera.position, segment) ? CUTAWAY_HEIGHT / WALL_HEIGHT : 1;
     group.scale.y = MathUtils.damp(group.scale.y, target, 10, delta);
+    // Перемычка над дверью у опущенной стены висела бы порогом поперёк прохода.
+    if (lintel) group.visible = group.scale.y > 0.5;
   });
 
-  const [x, z] = position;
-  const sizeX = alongX ? length : WALL_THICKNESS;
-  const sizeZ = alongX ? WALL_THICKNESS : length;
-
+  const middle = (start + end) / 2;
   return (
-    <group ref={ref} position={[x, 0, z]}>
-      <mesh position={[0, WALL_HEIGHT / 2, 0]} receiveShadow>
-        <boxGeometry args={[sizeX, WALL_HEIGHT, sizeZ]} />
+    <group ref={ref} position={alongX ? [middle, 0, across] : [across, 0, middle]}>
+      <mesh position={[0, bottom + height / 2, 0]} receiveShadow raycast={() => null}>
+        <boxGeometry args={alongX ? [length, height, thickness] : [thickness, height, length]} />
         <meshStandardMaterial map={map} roughness={0.95} />
       </mesh>
     </group>
+  );
+}
+
+/** Наличник вокруг проёма: две стойки и верх. Опускается вместе со стеной. */
+function DoorCasing({ door, size, side }: { door: Door; size: GridSize; side: WallSegment }) {
+  const ref = useRef<Group>(null);
+  const { width, depth } = roomDimensions(size);
+  const span = DOOR_WIDTH * CELL_SIZE;
+  const along = door.at * CELL_SIZE + span / 2 - (door.alongX ? width : depth) / 2;
+  const across = door.line * CELL_SIZE - (door.alongX ? depth : width) / 2;
+  const thickness = INNER_WALL + CASING.depth;
+
+  useFrame(({ camera }, delta) => {
+    const group = ref.current;
+    if (!group) return;
+    const target = isWallLowered(camera.position, side) ? CUTAWAY_HEIGHT / DOOR_HEIGHT : 1;
+    group.scale.y = MathUtils.damp(group.scale.y, target, 10, delta);
+    const top = group.children[2];
+    if (top) top.visible = group.scale.y > 0.5;
+  });
+
+  const bars: { size: [number, number, number]; at: [number, number, number] }[] = [
+    { size: [CASING.width, DOOR_HEIGHT, thickness], at: [-(span - CASING.width) / 2, DOOR_HEIGHT / 2, 0] },
+    { size: [CASING.width, DOOR_HEIGHT, thickness], at: [(span - CASING.width) / 2, DOOR_HEIGHT / 2, 0] },
+    { size: [span, CASING.width, thickness], at: [0, DOOR_HEIGHT - CASING.width / 2, 0] },
+  ];
+  return (
+    <group ref={ref} position={door.alongX ? [along, 0, across] : [across, 0, along]} rotation={[0, door.alongX ? 0 : Math.PI / 2, 0]}>
+      {bars.map((bar, i) => (
+        <mesh key={i} position={bar.at} castShadow receiveShadow raycast={() => null}>
+          <boxGeometry args={bar.size} />
+          <meshStandardMaterial color={CASING.color} roughness={0.7} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Насколько пол комнаты поверх общей плиты: чтобы поверхности не мерцали. Ковры и сетка — ещё выше. */
+const ROOM_FLOOR_LIFT = 0.002;
+
+/** Пол одной комнаты: плоскость по её клеткам. Координаты текстуры — в метрах от угла дома. */
+function RoomFloor({ plan, index, style }: { plan: RoomPlan; index: number; style: SurfaceStyle }) {
+  const map = useTiled(style, 1 / style.tile, 1 / style.tile);
+  const geometry = useMemo(() => {
+    const house = houseOf(plan);
+    const { width, depth } = roomDimensions(plan.size);
+    const room = house.rooms[index]!;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let z = room.z; z < room.z + room.h; z++) {
+      // Подряд идущие клетки ряда — один прямоугольник.
+      for (let x = room.x; x < room.x + room.w; x++) {
+        if (house.roomAt(x, z) !== index) continue;
+        const from = x;
+        while (house.roomAt(x + 1, z) === index) x++;
+        const base = positions.length / 3;
+        for (const [cx, cz] of [[from, z], [from, z + 1], [x + 1, z + 1], [x + 1, z]] as const) {
+          positions.push(cx * CELL_SIZE - width / 2, 0, cz * CELL_SIZE - depth / 2);
+          uvs.push(cx * CELL_SIZE, -cz * CELL_SIZE);
+        }
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    }
+    const result = new BufferGeometry();
+    result.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    result.setAttribute('normal', new Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    result.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+    result.setIndex(indices);
+    return result;
+  }, [plan, index]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh geometry={geometry} position={[0, ROOM_FLOOR_LIFT, 0]} receiveShadow raycast={() => null}>
+      <meshStandardMaterial map={map} roughness={0.75} />
+    </mesh>
   );
 }

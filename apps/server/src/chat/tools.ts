@@ -14,6 +14,7 @@ export type RoomAction =
   | { type: 'music'; objectId: string; track?: string }
   | { type: 'stopMusic'; objectId: string }
   | { type: 'goTo'; objectId: string }
+  | { type: 'goToRoom'; room: string }
   | { type: 'takeBook'; objectId: string; title: string }
   // Не действия в комнате, а записи в память персонажа: сервер сохраняет их сам, клиент только показывает.
   | { type: 'remember'; text: string }
@@ -169,6 +170,21 @@ export function buildTools(context: ChatContext, options: ToolOptions = {}): Cha
         const parsed = Args.safeParse(args);
         if (!parsed.success) return refuse(parsed.error);
         return { result: `Ты идёшь к предмету «${named.get(parsed.data.objectId)}».`, action: { type: 'goTo', objectId: parsed.data.objectId } };
+      },
+    });
+  }
+
+  if (context.rooms.length > 1) {
+    const names = new Map(context.rooms.map((room) => [room.id, room.name]));
+    const Args = z.object({ room: ids(context.rooms) });
+    tools.push({
+      name: 'go_to_room',
+      description: `Пройти в другую комнату дома: ${context.rooms.map((room) => `${room.id} — «${room.name}»`).join(', ')}.`,
+      parameters: schema({ room: idOf(context.rooms) }, ['room']),
+      run: (args) => {
+        const parsed = Args.safeParse(args);
+        if (!parsed.success) return refuse(parsed.error);
+        return { result: `Ты идёшь в комнату «${names.get(parsed.data.room)}».`, action: { type: 'goToRoom', room: parsed.data.room } };
       },
     });
   }

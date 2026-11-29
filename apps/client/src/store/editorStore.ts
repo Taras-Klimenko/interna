@@ -1,7 +1,10 @@
 import { create } from 'zustand';
-import type { GridPos, Rotation } from '@interna/shared';
+import type { GridPos, PlacedObject, Rotation } from '@interna/shared';
 import { useWorldStore } from './worldStore';
 import { useCharacterStore } from './characterStore';
+import { useUiStore } from './uiStore';
+import { reshapeObjects } from '../editor/reshape';
+import { houseOf, planValid, type RoomPlan } from '../scene/roomPlan';
 import { canPlace, clampToRoom, findFreeSpot, findFreeWallSpot, footprintOf, isWallMounted, nextRotation } from '../editor/placement';
 
 /**
@@ -26,6 +29,7 @@ interface EditorStore {
   grab: { id: string; cell: GridPos; clientX: number; clientY: number } | null;
   /** Короткое сообщение для пользователя («Здесь не поместится»). */
   notice: { text: string; seq: number } | null;
+  notify: (text: string) => void;
 
   setActive: (active: boolean) => void;
   select: (id: string | null) => void;
@@ -41,6 +45,11 @@ interface EditorStore {
   cancel: () => void;
   rotate: () => void;
   removeSelected: () => void;
+  /** Новый размер или форма комнаты: вещи переставляются сами. false — чему-то не хватило места, всё осталось как было. */
+  reshape: (plan: RoomPlan) => boolean;
+  /** Перестройки за этот заход в режим расстановки: план и вещи до шага и вещи сразу после него. */
+  reshapeHistory: { plan: RoomPlan; objects: PlacedObject[]; after: PlacedObject[] }[];
+  undoReshape: () => void;
 }
 
 /** Клетки, занятые персонажем: на них мебель ставить нельзя. */
@@ -60,7 +69,7 @@ function withValidity(draft: Omit<Draft, 'valid'>): Draft {
   const { world } = useWorldStore.getState();
   const valid = canPlace(
     { defId: draft.defId, pos: draft.pos, rotation: draft.rotation, ignoreId: draft.sourceId },
-    world.room.size,
+    world.room,
     world.objects,
     characterCells(),
   );
@@ -76,8 +85,10 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     draft: null,
     grab: null,
     notice: null,
+    notify,
+    reshapeHistory: [],
 
-    setActive: (active) => set({ active, draft: null, grab: null, selectedId: null, notice: null }),
+    setActive: (active) => set({ active, draft: null, grab: null, selectedId: null, notice: null, reshapeHistory: [] }),
 
     select: (id) => set({ selectedId: id }),
     setGrab: (grab) => set({ grab }),
@@ -85,15 +96,17 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     startPlacing: (defId) => {
       const { world } = useWorldStore.getState();
       if (isWallMounted(defId)) {
-        const spot = findFreeWallSpot(defId, world.room.size, world.objects) ?? { pos: { x: 0, z: 0 }, rotation: 0 as Rotation };
+        const spot = findFreeWallSpot(defId, world.room, world.objects, useUiStore.getState().focusRoom) ?? { pos: { x: 0, z: 0 }, rotation: 0 as Rotation };
         set({ selectedId: null, draft: withValidity({ defId, ...spot, offset: { x: 0, z: 0 }, sourceId: null }) });
         return;
       }
       const rotation: Rotation = 0;
       const fp = footprintOf(defId, rotation);
-      const center = { x: Math.floor((world.room.size.w - fp.w) / 2), z: Math.floor((world.room.size.h - fp.h) / 2) };
+      // Смотрите на одну из комнат — новое появляется в ней.
+      const area = houseOf(world.room).rooms[useUiStore.getState().focusRoom ?? -1] ?? { x: 0, z: 0, ...world.room.size };
+      const center = { x: area.x + Math.floor((area.w - fp.w) / 2), z: area.z + Math.floor((area.h - fp.h) / 2) };
       // Показываем предмет сразу на ближайшем свободном месте у центра, чтобы его было видно и без мыши (на телефоне).
-      const pos = findFreeSpot({ defId, pos: center, rotation }, world.room.size, world.objects, characterCells()) ?? center;
+      const pos = findFreeSpot({ defId, pos: center, rotation }, world.room, world.objects, characterCells()) ?? center;
       set({
         selectedId: null,
         draft: withValidity({ defId, rotation, pos, offset: centerOffset(defId, rotation), sourceId: null }),
@@ -190,9 +203,36 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
         footprintOf(object.defId, rotation),
         world.room.size,
       );
-      const ok = canPlace({ defId: object.defId, pos, rotation, ignoreId: object.id }, world.room.size, world.objects, characterCells());
+      const ok = canPlace({ defId: object.defId, pos, rotation, ignoreId: object.id }, world.room, world.objects, characterCells());
       if (ok) moveObject(object.id, pos, rotation);
       else notify('Для поворота не хватает места');
+    },
+
+    reshape: (plan) => {
+      const { world, setRoomPlan } = useWorldStore.getState();
+      const { size, shape, layout } = world.room;
+      if (!planValid(plan)) {
+        notify('Так комнаты не поместятся или останутся без прохода');
+        return false;
+      }
+      const result = reshapeObjects(world.room, plan, world.objects);
+      if (!result.ok) {
+        notify(`Не хватает места: ${result.name}. Уберите что-нибудь и попробуйте снова`);
+        return false;
+      }
+      set({ draft: null, grab: null });
+      setRoomPlan(plan, result.objects);
+      const after = useWorldStore.getState().world.objects;
+      set((s) => ({ reshapeHistory: [...s.reshapeHistory, { plan: { size, shape, layout }, objects: world.objects, after }] }));
+      if (result.moved > 0) notify(result.moved === 1 ? 'Одной вещи пришлось подвинуться' : `Подвинулось вещей: ${result.moved}`);
+      return true;
+    },
+
+    undoReshape: () => {
+      const last = get().reshapeHistory.at(-1);
+      if (!last || last.after !== useWorldStore.getState().world.objects) return;
+      set((s) => ({ draft: null, grab: null, reshapeHistory: s.reshapeHistory.slice(0, -1) }));
+      useWorldStore.getState().setRoomPlan(last.plan, last.objects);
     },
 
     removeSelected: () => {

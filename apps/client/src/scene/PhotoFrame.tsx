@@ -1,4 +1,5 @@
-import { CELL_SIZE, type ObjectDef, type Photo, type Rotation } from '@interna/shared';
+import { CELL_SIZE, type ObjectDef, type Photo } from '@interna/shared';
+import type { WallSide } from './wallView';
 import type { Look } from './PlacedObjectMesh';
 import { wallItemCenter } from '../editor/placement';
 import { usePhotoTexture } from './photoTextures';
@@ -16,8 +17,8 @@ const EMPTY_ASPECT = 0.8;
  * Стоит в клетке у стены и смотрит в комнату (в +z, как и остальные модели), а когда стену
  * за ней прячут, чтобы заглянуть в комнату, прячется вместе со стеной.
  */
-export function PhotoFrame({ def, look, photo, rotation }: { def: ObjectDef; look: Look; photo?: Photo; rotation: Rotation }) {
-  const { group, raycast } = useHideWithWall(rotation, look.ghost);
+export function PhotoFrame({ def, look, photo, side }: { def: ObjectDef; look: Look; photo?: Photo; side: WallSide }) {
+  const { group, raycast } = useHideWithWall(side, look.ghost);
   const texture = usePhotoTexture(photo?.id);
 
   const aspect = Math.min(Math.max(photo ? photo.width / photo.height : EMPTY_ASPECT, 0.5), 2);

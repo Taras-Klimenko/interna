@@ -49,7 +49,7 @@ export function Scene() {
       {editing ? <EditorController /> : firstPerson ? null : <FloorPicker />}
       {world.objects.map((object) =>
         // Переносимый предмет прячем: вместо него рисуется полупрозрачный «призрак».
-        object.id === draft?.sourceId ? null : <PlacedObjectMesh key={object.id} object={object} roomSize={world.room.size} />,
+        object.id === draft?.sourceId ? null : <PlacedObjectMesh key={object.id} object={object} room={world.room} />,
       )}
       {draft && (
         <PlacedObjectMesh
@@ -61,7 +61,7 @@ export function Scene() {
             // У переносимого предмета «призрак» сохраняет вид (например, пропорции фото в рамке).
             state: world.objects.find((o) => o.id === draft.sourceId)?.state ?? {},
           }}
-          roomSize={world.room.size}
+          room={world.room}
           variant="ghost"
           valid={draft.valid}
         />

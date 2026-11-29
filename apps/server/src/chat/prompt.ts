@@ -78,9 +78,19 @@ export function describeRoom(context: ChatContext): string {
             : 'Хозяин смотрит на комнату со стороны, как на кукольный домик.',
         ];
 
+  if (context.place === 'room' && context.room) {
+    const { width, depth, area, shape } = context.room;
+    if (context.rooms.length > 1) {
+      lines.push(`В доме ${context.rooms.length} комнаты, они соединены дверями: ${context.rooms.map((item) => `«${item.name}» ${item.width} × ${item.depth} м`).join(', ')}.`);
+      if (context.characterRoom) lines.push(`Ты сейчас в комнате «${context.characterRoom}».`);
+    } else {
+      lines.push(`Комната ${shape}, ${width} × ${depth} м, площадь ${area} м².`);
+    }
+  }
+
   if (context.objects.length > 0) {
-    lines.push('Предметы в комнате:');
-    for (const object of context.objects) lines.push(`- ${object.name} [${object.id}]${object.state ? `: ${object.state}` : ''}`);
+    lines.push(context.rooms.length > 1 ? 'Предметы в доме:' : 'Предметы в комнате:');
+    for (const object of context.objects) lines.push(`- ${object.name} [${object.id}]${object.room ? ` (${object.room})` : ''}${object.state ? `: ${object.state}` : ''}`);
   }
 
   if (context.books.length > 0) {

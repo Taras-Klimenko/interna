@@ -1,6 +1,7 @@
 import { CELL_SIZE, type GridPos, type GridSize, type ObjectDef, type PlacedObject, type Rotation } from '@interna/shared';
 import { CATALOG } from '../catalog/catalog';
 import { roomDimensions, rotatedFootprint } from '../scene/grid';
+import { houseOf, wallBehind, wallCell, wallLine, wallSegments, type RoomPlan, type WallSegment } from '../scene/roomPlan';
 
 /** Предметы ниже этой высоты (ковры) лежат на полу: по ним можно ходить и ставить на них мебель. */
 export const FLAT_HEIGHT = 0.05;
@@ -36,20 +37,6 @@ export function facingOf(rotation: Rotation): { x: number; z: number } {
   }
 }
 
-/** Висит ли предмет с таким поворотом у своей стены (у широкого — его первая клетка): рамка с поворотом 0 смотрит в +z, значит висит на задней стене (z = 0). */
-function onItsWall(pos: GridPos, rotation: Rotation, room: GridSize) {
-  switch (rotation) {
-    case 0:
-      return pos.z === 0;
-    case 90:
-      return pos.x === room.w - 1;
-    case 180:
-      return pos.z === room.h - 1;
-    case 270:
-      return pos.x === 0;
-  }
-}
-
 export interface WallSpot {
   pos: GridPos;
   rotation: Rotation;
@@ -58,31 +45,42 @@ export interface WallSpot {
 /**
  * Место на ближайшей стене к точке (x, z) в мировых координатах. Точка может быть и за стеной.
  * span — ширина предмета вдоль стены в клетках: широкий предмет (окно) встаёт серединой под курсор.
- * usable — на какие стены можно вешать (например, только на видимые с камеры).
+ * usable — на какие стены можно вешать (например, только на видимые с камеры); inner — можно ли на стены между комнатами.
  */
 export function wallSpotAt(
   x: number,
   z: number,
-  room: GridSize,
+  room: RoomPlan,
   span = 1,
-  usable: (rotation: Rotation) => boolean = () => true,
+  usable: (segment: WallSegment) => boolean = () => true,
+  inner = true,
 ): WallSpot {
-  const { width, depth } = roomDimensions(room);
-  const u = x + width / 2;
-  const v = z + depth / 2;
-  const col = Math.min(Math.max(Math.round(u / CELL_SIZE - span / 2), 0), Math.max(0, room.w - span));
-  const row = Math.min(Math.max(Math.round(v / CELL_SIZE - span / 2), 0), Math.max(0, room.h - span));
-  // Расстояние до линии стены: точка может быть и по ту сторону, за углом комнаты.
-  const walls: [number, WallSpot][] = [
-    [Math.abs(v), { pos: { x: col, z: 0 }, rotation: 0 }],
-    [Math.abs(width - u), { pos: { x: room.w - 1, z: row }, rotation: 90 }],
-    [Math.abs(depth - v), { pos: { x: col, z: room.h - 1 }, rotation: 180 }],
-    [Math.abs(u), { pos: { x: 0, z: row }, rotation: 270 }],
-  ];
-  const candidates = walls.filter(([, spot]) => usable(spot.rotation));
+  const { width, depth } = roomDimensions(room.size);
+  // Точка в клетках.
+  const u = (x + width / 2) / CELL_SIZE;
+  const v = (z + depth / 2) / CELL_SIZE;
+  const walls = wallSegments(room)
+    // На кусок стены уже предмета повесить его нельзя.
+    .filter((segment) => segment.to - segment.from >= span && (inner || segment.other < 0))
+    .map((segment) => {
+      const horizontal = segment.rotation === 0 || segment.rotation === 180;
+      const along = horizontal ? u : v;
+      const across = horizontal ? v : u;
+      const first = Math.min(Math.max(Math.round(along - span / 2), segment.from), segment.to - span);
+      // Расстояние до самого куска стены: точка может быть и по ту сторону, за углом комнаты.
+      const beyond = Math.max(segment.from - along, along - segment.to, 0);
+      const distance = Math.hypot(across - wallLine(segment), beyond);
+      return { distance, segment, spot: { pos: wallCell(segment, first), rotation: segment.rotation } };
+    });
+  const candidates = walls.filter(({ segment }) => usable(segment));
   const pool = candidates.length > 0 ? candidates : walls;
-  pool.sort((a, b) => a[0] - b[0]);
-  return pool[0]![1];
+  pool.sort((a, b) => a.distance - b.distance);
+  return pool[0]?.spot ?? { pos: { x: 0, z: 0 }, rotation: 0 };
+}
+
+/** Окно — только во внешней стене: за стеной между комнатами неба нет. */
+export function needsOuterWall(defId: string) {
+  return !!CATALOG[defId]?.components.some((c) => c.type === 'window');
 }
 
 export function footprintOf(defId: string, rotation: Rotation): GridSize {
@@ -116,7 +114,8 @@ export interface PlacementQuery {
 
 /**
  * Можно ли поставить предмет. Правила:
- * - целиком внутри комнаты;
+ * - целиком на полу одной комнаты (не в вырезе и не сквозь стену);
+ * - мебель не загораживает двери;
  * - мебель не пересекается с мебелью, ковёр — с ковром, а мебель на ковре — можно;
  * - мебель нельзя ставить на клетки, где стоит персонаж;
  * - настенный предмет висит у «своей» стены, не на другом настенном и не за высокой мебелью
@@ -124,7 +123,7 @@ export interface PlacementQuery {
  */
 export function canPlace(
   query: PlacementQuery,
-  room: GridSize,
+  room: RoomPlan,
   objects: PlacedObject[],
   characterCells: GridPos[],
 ): boolean {
@@ -132,10 +131,23 @@ export function canPlace(
   if (!def) return false;
   const size = rotatedFootprint(def.footprint, query.rotation);
   const { pos } = query;
-  if (pos.x < 0 || pos.z < 0 || pos.x + size.w > room.w || pos.z + size.h > room.h) return false;
+  const house = houseOf(room);
+  const roomIndex = house.roomAt(pos.x, pos.z);
+  if (roomIndex < 0) return false;
+  const solid = !def.mount && def.height >= FLAT_HEIGHT;
+  for (let dz = 0; dz < size.h; dz++) {
+    for (let dx = 0; dx < size.w; dx++) {
+      const [x, z] = [pos.x + dx, pos.z + dz];
+      if (house.roomAt(x, z) !== roomIndex) return false;
+      if (solid && house.atDoor(x, z)) return false;
+      if (!def.mount) continue;
+      // Настенный предмет — у своей стены всей шириной: рамка с поворотом 0 смотрит в +z, значит, стена у неё за спиной, в −z.
+      const wall = wallBehind(house, x, z, query.rotation);
+      if (!wall || (wall === 'inner' && needsOuterWall(query.defId))) return false;
+    }
+  }
 
   if (def.mount) {
-    if (!onItsWall(pos, query.rotation, room)) return false;
     for (const other of objects) {
       const otherDef = CATALOG[other.defId];
       if (other.id === query.ignoreId || !otherDef) continue;
@@ -173,13 +185,13 @@ export function canPlace(
  */
 export function findFreeSpot(
   query: PlacementQuery,
-  room: GridSize,
+  room: RoomPlan,
   objects: PlacedObject[],
   characterCells: GridPos[],
 ): GridPos | null {
   const size = footprintOf(query.defId, query.rotation);
-  const start = clampToRoom(query.pos, size, room);
-  const maxRadius = Math.max(room.w, room.h);
+  const start = clampToRoom(query.pos, size, room.size);
+  const maxRadius = Math.max(room.size.w, room.size.h);
   for (let r = 0; r <= maxRadius; r++) {
     for (let dz = -r; dz <= r; dz++) {
       for (let dx = -r; dx <= r; dx++) {
@@ -194,20 +206,17 @@ export function findFreeSpot(
 
 /**
  * Свободное место для настенного предмета: сначала задняя стена (её видно с начального ракурса),
- * потом боковые и передняя, на каждой — поближе к середине.
+ * потом боковые и передняя, на каждой — поближе к середине. Стены между комнатами — последними: в общем виде они опущены.
+ * prefer — в какой комнате искать сначала.
  */
-export function findFreeWallSpot(defId: string, room: GridSize, objects: PlacedObject[]): WallSpot | null {
-  const walls: { rotation: Rotation; length: number; at: (i: number) => GridPos }[] = [
-    { rotation: 0, length: room.w, at: (i) => ({ x: i, z: 0 }) },
-    { rotation: 270, length: room.h, at: (i) => ({ x: 0, z: i }) },
-    { rotation: 90, length: room.h, at: (i) => ({ x: room.w - 1, z: i }) },
-    { rotation: 180, length: room.w, at: (i) => ({ x: i, z: room.h - 1 }) },
-  ];
-  for (const wall of walls) {
-    const middle = (wall.length - 1) / 2;
-    const order = [...Array(wall.length).keys()].sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
+export function findFreeWallSpot(defId: string, room: RoomPlan, objects: PlacedObject[], prefer: number | null = null): WallSpot | null {
+  // wallSegments идут в нужном порядке: задние, левые, правые, передние.
+  const rank = (wall: WallSegment) => (prefer !== null && wall.room !== prefer ? 2 : 0) + (wall.other < 0 ? 0 : 1);
+  for (const wall of wallSegments(room).sort((a, b) => rank(a) - rank(b))) {
+    const middle = (wall.from + wall.to - 1) / 2;
+    const order = Array.from({ length: wall.to - wall.from }, (_, i) => wall.from + i).sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
     for (const i of order) {
-      const spot = { pos: wall.at(i), rotation: wall.rotation };
+      const spot = { pos: wallCell(wall, i), rotation: wall.rotation };
       if (canPlace({ defId, ...spot }, room, objects, [])) return spot;
     }
   }

@@ -2125,3 +2125,192 @@ button {
   font-size: 12px;
   color: var(--ink-soft);
 }
+
+/* Размер и форма комнаты */
+.editor-tabs {
+  margin-bottom: 12px;
+}
+
+.mini-plan {
+  display: block;
+  width: 100%;
+  max-width: 190px;
+  margin: 0 auto;
+  aspect-ratio: 1;
+}
+
+.mini-plan-floor {
+  fill: rgba(255, 255, 255, 0.75);
+  stroke: var(--ink-soft);
+  stroke-width: 0.35;
+  stroke-linejoin: round;
+}
+
+.mini-plan-object {
+  fill: rgba(201, 132, 95, 0.55);
+}
+
+.mini-plan-rug {
+  fill: rgba(201, 132, 95, 0.16);
+}
+
+.mini-plan-character {
+  fill: #6fbf73;
+}
+
+.plan-summary {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.plan-kinds {
+  margin-bottom: 10px;
+}
+
+.chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.stepper-label {
+  flex: 1;
+}
+
+.stepper-value {
+  min-width: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepper button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--panel-border);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.stepper button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.stepper button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.plan-actions {
+  margin-top: 10px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .stepper button {
+    width: 42px;
+    height: 42px;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Панель закрывает полкомнаты: план поменьше, чтобы кнопки были видны сразу. */
+  .mini-plan {
+    max-width: 112px;
+  }
+
+  .plan-kinds .chip-small {
+    padding: 7px 9px;
+  }
+}
+
+/* Несколько комнат */
+.mini-plan-wall {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 0.3;
+}
+
+.mini-plan-door {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 0.35;
+  stroke-dasharray: 0.4 0.4;
+}
+
+.room-name {
+  margin-bottom: 10px;
+}
+
+.room-tabs {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  max-width: calc(100% - 660px);
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(74, 59, 49, 0.1);
+}
+
+.room-tabs button {
+  flex: none;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.room-tabs button:hover {
+  background: rgba(201, 132, 95, 0.12);
+}
+
+.room-tabs button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Между названием слева и панелью справа места мало — переключатель под названием. */
+@media (max-width: 1100px) {
+  .room-tabs {
+    top: 100px;
+    left: 16px;
+    max-width: calc(100% - 350px);
+    transform: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .room-tabs {
+    max-width: calc(100% - 32px);
+  }
+}
+
+@media (max-width: 767px) {
+  .room-tabs button {
+    padding: 8px 12px;
+  }
+}

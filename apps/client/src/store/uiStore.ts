@@ -40,6 +40,9 @@ interface UiStore {
   /** Персонаж гуляет с вами (иначе он дома, а вы гуляете один). */
   walkTogether: boolean;
   setWalkTogether: (together: boolean) => void;
+  /** На какую комнату смотрим в диораме: её стены подняты, камера рядом. null — весь дом, стены между комнатами опущены. */
+  focusRoom: number | null;
+  setFocusRoom: (room: number | null) => void;
   /** Открыт редактор внешности персонажа (из панели персонажа). */
   appearanceEditor: boolean;
   setAppearanceEditor: (open: boolean) => void;
@@ -64,6 +67,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   setPlace: (place) => set({ place, walkGoal: null }),
   biome: 'meadow',
   setBiome: (biome) => set({ biome }),
+  focusRoom: null,
+  setFocusRoom: (focusRoom) => set({ focusRoom }),
   appearanceEditor: false,
   setAppearanceEditor: (appearanceEditor) => set({ appearanceEditor }),
   roomCovered: false,

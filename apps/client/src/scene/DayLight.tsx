@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Color, type DirectionalLight, type HemisphereLight } from 'three';
 import { useUiStore } from '../store/uiStore';
+import { useWorldStore } from '../store/worldStore';
+import { roomDimensions } from './grid';
 import { blendLighting, createLighting, hourFor, lightingAt } from './timeOfDay';
 import { origin, walker } from '../field/fieldState';
 import { terrain } from '../field/biomes';
@@ -9,7 +11,7 @@ import { terrain } from '../field/biomes';
 /** Насколько быстро свет догоняет новое время суток при переключении (больше — быстрее). */
 const TRANSITION_SPEED = 3;
 
-/** Сколько метров вокруг покрывает солнечная тень: в комнате — вся комната, на прогулке — участок вокруг вас. */
+/** Сколько метров вокруг покрывает солнечная тень: в комнате — вся комната (не меньше этого), на прогулке — участок вокруг вас. */
 const ROOM_SHADOW_EXTENT = 5;
 /** Во сколько раз на прогулке больше рассеянного света, чем в комнате. */
 const OUTDOOR_AMBIENT = 1.45;
@@ -70,7 +72,8 @@ export function DayLight() {
       s.position.copy(live.sunPosition).add({ x: ax, y: ay, z: az });
       s.target.position.set(ax, ay, az);
       s.target.updateMatrixWorld();
-      const extent = outside ? FIELD_SHADOW_EXTENT : ROOM_SHADOW_EXTENT;
+      const { width, depth } = roomDimensions(useWorldStore.getState().world.room.size);
+      const extent = outside ? FIELD_SHADOW_EXTENT : Math.max(ROOM_SHADOW_EXTENT, Math.hypot(width, depth) / 2 + 0.8);
       const cam = s.shadow.camera;
       if (cam.right !== extent) {
         cam.left = -extent;

@@ -6,6 +6,7 @@ import { useCharacterStore } from '../store/characterStore';
 import { useInteractionStore } from '../store/interactionStore';
 import { buildOccupancy, findPath, isWalkable } from '../character/pathfinding';
 import { cellCenter, roomDimensions, worldToCell } from './grid';
+import { floorTest } from './roomPlan';
 
 /** Больше стольких пикселей между нажатием и отпусканием — это вращение камеры, а не клик. */
 const CLICK_TOLERANCE_PX = 5;
@@ -21,10 +22,14 @@ export function FloorPicker() {
   const walk = useCharacterStore((s) => s.walk);
   const [hover, setHover] = useState<GridPos | null>(null);
 
-  const blocked = useMemo(() => buildOccupancy(room.size, objects), [room.size, objects]);
+  const blocked = useMemo(() => buildOccupancy(room, objects), [room, objects]);
   const { width, depth } = roomDimensions(room.size);
 
-  const cellAt = (e: ThreeEvent<PointerEvent | MouseEvent>) => worldToCell(e.point.x, e.point.z, room.size);
+  // В вырезе пола нет: там нечего подсвечивать и некуда идти.
+  const cellAt = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
+    const cell = worldToCell(e.point.x, e.point.z, room.size);
+    return cell && floorTest(room)(cell.x, cell.z) ? cell : null;
+  };
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     if (e.delta > CLICK_TOLERANCE_PX) return;

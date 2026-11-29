@@ -3,7 +3,7 @@ import { RoundedBox, useGLTF } from '@react-three/drei';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import type { CameraControlsImpl } from '@react-three/drei';
 import { Color, MathUtils, Mesh, MeshStandardMaterial, type PointLight } from 'three';
-import { CELL_SIZE, type ObjectDef, type PlacedObject, type GridSize } from '@interna/shared';
+import { CELL_SIZE, type ObjectDef, type PlacedObject } from '@interna/shared';
 import { CATALOG, MODEL_DETAILS } from '../catalog/catalog';
 import { useEditorStore } from '../store/editorStore';
 import { useInteractionStore } from '../store/interactionStore';
@@ -15,7 +15,8 @@ import { WindowModel } from './WindowModel';
 import { useMusicStore } from '../audio/player';
 import { footprintCenter, rotatedFootprint, rotationToRadians, worldToCell } from './grid';
 import { setCameraRotateLock } from './CameraRig';
-import { isFlat } from '../editor/placement';
+import { facingOf, isFlat } from '../editor/placement';
+import { INNER_WALL, houseOf, roomBehind, wallBehind, type RoomPlan } from './roomPlan';
 
 const COLORS = {
   selected: '#c9845f',
@@ -49,7 +50,7 @@ export interface Look {
 
 interface Props {
   object: PlacedObject;
-  roomSize: GridSize;
+  room: RoomPlan;
   /** normal — обычный предмет, ghost — полупрозрачный предмет «в руке». */
   variant?: 'normal' | 'ghost';
   /** Для ghost: помещается ли он здесь. */
@@ -57,7 +58,7 @@ interface Props {
 }
 
 /** Предмет в комнате: glTF-модель из каталога, а пока она грузится (или если модели нет) — блок-заглушка. */
-export function PlacedObjectMesh({ object, roomSize, variant = 'normal', valid = true }: Props) {
+export function PlacedObjectMesh({ object, room, variant = 'normal', valid = true }: Props) {
   const editing = useEditorStore((s) => s.active);
   const selectedInEditor = useEditorStore((s) => s.selectedId === object.id);
   const selectedInRoom = useInteractionStore((s) => s.selectedId === object.id);
@@ -68,9 +69,20 @@ export function PlacedObjectMesh({ object, roomSize, variant = 'normal', valid =
   const def = CATALOG[object.defId];
   if (!def) return null;
 
+  const roomSize = room.size;
   const ghost = variant === 'ghost';
   const occupied = rotatedFootprint(def.footprint, object.rotation);
   const center = footprintCenter(object.pos, occupied, roomSize);
+
+  // Настенный предмет на стене между комнатами висит на её поверхности, а не на границе клеток внутри стены.
+  const house = houseOf(room);
+  const { x: cellX, z: cellZ } = object.pos;
+  const side = { rotation: object.rotation, room: house.roomAt(cellX, cellZ), other: roomBehind(house, cellX, cellZ, object.rotation) };
+  if (def.mount && wallBehind(house, cellX, cellZ, object.rotation) === 'inner') {
+    const facing = facingOf(object.rotation);
+    center.x += facing.x * (INNER_WALL / 2);
+    center.z += facing.z * (INNER_WALL / 2);
+  }
 
   const flat = isFlat(def.id);
   const isLight = def.components.some((c) => c.type === 'light');
@@ -125,9 +137,9 @@ export function PlacedObjectMesh({ object, roomSize, variant = 'normal', valid =
         {details?.procedural === 'speaker' ? (
           <SpeakerModel look={look} playing={playing} />
         ) : details?.procedural === 'frame' ? (
-          <PhotoFrame def={def} look={look} photo={object.state.display?.photo} rotation={object.rotation} />
+          <PhotoFrame def={def} look={look} photo={object.state.display?.photo} side={side} />
         ) : details?.procedural === 'window' ? (
-          <WindowModel def={def} look={look} rotation={object.rotation} />
+          <WindowModel def={def} look={look} side={side} />
         ) : def.model ? (
           <Suspense fallback={placeholder}>
             <FurnitureModel url={def.model} look={look} shadeMaterial={details?.shadeMaterial} castShadow={!flat} />

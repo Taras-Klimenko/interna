@@ -1,6 +1,7 @@
 import { CATALOG } from '../catalog/catalog';
 import { enqueueCharacterAction, type PlannedAction } from '../interaction/actions';
 import { useWorldStore } from '../store/worldStore';
+import { roomName } from '../scene/roomPlan';
 
 /** Действие, которое персонаж выбрал в разговоре (то же, что RoomAction в apps/server/src/chat/tools.ts). */
 export type RoomAction =
@@ -9,6 +10,7 @@ export type RoomAction =
   | { type: 'music'; objectId: string; track?: string }
   | { type: 'stopMusic'; objectId: string }
   | { type: 'goTo'; objectId: string }
+  | { type: 'goToRoom'; room: string }
   | { type: 'takeBook'; objectId: string; title: string }
   // Записи в память персонажа: сохраняет сервер, здесь — только подпись в чате.
   | { type: 'remember'; text: string }
@@ -26,6 +28,8 @@ function toPlanned(action: RoomAction): PlannedAction | null {
       return { objectId: action.objectId, action: 'musicOff' };
     case 'goTo':
       return { objectId: action.objectId, action: 'visit' };
+    case 'goToRoom':
+      return { objectId: '', action: 'visit', room: Number(action.room.slice(1)) };
     case 'takeBook':
       return { objectId: action.objectId, action: 'takeBook', arg: action.title };
     case 'remember':
@@ -50,7 +54,8 @@ export function applyRoomActionNow(action: RoomAction) {
 export function performRoomAction(action: RoomAction) {
   const planned = toPlanned(action);
   // Предмет могли убрать, пока модель думала: такое действие просто пропускаем.
-  if (!planned || !useWorldStore.getState().world.objects.some((o) => o.id === planned.objectId)) return;
+  if (!planned) return;
+  if (planned.room === undefined && !useWorldStore.getState().world.objects.some((o) => o.id === planned.objectId)) return;
   enqueueCharacterAction(planned);
 }
 
@@ -58,6 +63,7 @@ export function performRoomAction(action: RoomAction) {
 export function actionLabel(action: RoomAction): string {
   if (action.type === 'remember') return `запоминает: «${action.text}»`;
   if (action.type === 'diary') return 'пишет в дневник';
+  if (action.type === 'goToRoom') return `идёт — ${roomName(useWorldStore.getState().world.room, Number(action.room.slice(1)))}`;
   const object = useWorldStore.getState().world.objects.find((o) => o.id === action.objectId);
   const name = (object && CATALOG[object.defId]?.name) ?? 'предмет';
   switch (action.type) {
@@ -84,6 +90,7 @@ export const ACTION_ICONS: Record<RoomAction['type'], string> = {
   music: '🎵',
   stopMusic: '🔇',
   goTo: '👣',
+  goToRoom: '🚪',
   takeBook: '📖',
   remember: '🧠',
   diary: '📔',

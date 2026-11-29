@@ -5,6 +5,11 @@ export function roomDimensions(size: GridSize) {
   return { width: size.w * CELL_SIZE, depth: size.h * CELL_SIZE };
 }
 
+/** Во сколько раз комната больше стартовой (5 м по длинной стороне): под это подстраиваются камера и тени. */
+export function roomScale(size: GridSize) {
+  return Math.max(0.8, Math.max(size.w, size.h) / 10);
+}
+
 /** Занимаемая площадь с учётом поворота: при 90° и 270° ширина и глубина меняются местами. */
 export function rotatedFootprint(footprint: GridSize, rotation: Rotation): GridSize {
   return rotation === 90 || rotation === 270 ? { w: footprint.h, h: footprint.w } : footprint;

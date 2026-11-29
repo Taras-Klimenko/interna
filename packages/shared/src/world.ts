@@ -130,9 +130,47 @@ export interface PlacedObject {
   state: ObjectState;
 }
 
+/** Форма комнаты — прямоугольник с вырезом. */
+export interface RoomShape {
+  /** l — без угла (Г), t — без двух углов у одной стороны (Т), u — с нишей посередине стороны (П). */
+  kind: 'l' | 't' | 'u';
+  /** Где вырез. l — угол: 0 правый передний, 1 левый передний, 2 левый задний, 3 правый задний. t и u — сторона: 0 передняя, 1 левая, 2 задняя, 3 правая. */
+  turn: 0 | 1 | 2 | 3;
+  /** Размер выреза в клетках: вдоль стороны (у l — по x)… */
+  cutW: number;
+  /** …и в глубину (у l — по z). */
+  cutH: number;
+}
+
+/**
+ * Планировка дома: на какие комнаты поделён пол. Комната 0 — всегда в левом заднем углу.
+ * cols — две рядом; rows — две одна за другой; three — одна слева, две справа; back — две сзади, одна спереди; four — четыре.
+ */
+export interface RoomLayout {
+  kind: 'cols' | 'rows' | 'three' | 'back' | 'four';
+  /** Где первая перегородка: по x у cols, three и four, по z у rows и back. */
+  a: number;
+  /** Где вторая: по z у three и four, по x у back. */
+  b: number;
+  /** Куда сдвинули двери: «0-1» → первая клетка проёма вдоль стены. Нет — посередине. */
+  doors?: Record<string, number>;
+}
+
+export interface HouseRoom {
+  name?: string;
+  floor?: string;
+  wall?: string;
+}
+
 export interface RoomConfig {
-  /** Размер комнаты в клетках. */
+  /** Размер комнаты в клетках (с вырезом — габариты). */
   size: GridSize;
+  /** Нет — обычная прямоугольная комната. */
+  shape?: RoomShape;
+  /** Нет — одна комната на весь пол. */
+  layout?: RoomLayout;
+  /** Названия и отделка комнат по номерам. Чего нет — берётся по умолчанию; отделка комнаты 0 — floor и wall ниже. */
+  rooms?: HouseRoom[];
   floor: string;
   wall: string;
 }

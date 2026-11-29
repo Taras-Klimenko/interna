@@ -5,7 +5,7 @@ import { CELL_SIZE } from '@interna/shared';
 import { useWorldStore } from '../store/worldStore';
 import { useUiStore } from '../store/uiStore';
 import { useInteractionStore } from '../store/interactionStore';
-import { buildOccupancy, findPath, nearestWalkable } from '../character/pathfinding';
+import { buildOccupancy, findPath, nearestWalkable, type Occupancy } from '../character/pathfinding';
 import { cellCenter, roomDimensions, worldToCell } from './grid';
 import { EYE_HEIGHT, canStand, player } from './player';
 
@@ -29,9 +29,10 @@ const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown
 export function FirstPersonRig() {
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const gl = useThree((s) => s.gl);
-  const room = useWorldStore((s) => s.world.room.size);
+  const plan = useWorldStore((s) => s.world.room);
+  const room = plan.size;
   const objects = useWorldStore((s) => s.world.objects);
-  const blocked = useMemo(() => buildOccupancy(room, objects), [room, objects]);
+  const blocked = useMemo(() => buildOccupancy(plan, objects), [plan, objects]);
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
   const keys = useRef(new Set<string>());
@@ -43,7 +44,8 @@ export function FirstPersonRig() {
     camera.fov = FOV;
     camera.near = 0.05;
     camera.updateProjectionMatrix();
-    if (!player.placed) placePlayer(blockedRef.current, room);
+    // Комнату могли перестроить или обставить: там, где вы стояли, теперь стена или шкаф — ставим заново.
+    if (!player.placed || !canStand(player.x, player.z, blockedRef.current, room)) placePlayer(blockedRef.current, room);
     player.active = true;
     return () => {
       player.active = false;
@@ -168,7 +170,7 @@ export function FirstPersonRig() {
 }
 
 /** Ставит вас в комнату: у передней стены, ближе к углу, откуда смотрела диорама, лицом к середине. */
-function placePlayer(blocked: boolean[][], room: { w: number; h: number }) {
+function placePlayer(blocked: Occupancy, room: { w: number; h: number }) {
   const cell = nearestWalkable(blocked, { x: room.w - 2, z: room.h - 2 }) ?? { x: 0, z: 0 };
   let spot = cellCenter(cell, room);
   if (!canStand(spot.x, spot.z, blocked, room)) {
@@ -189,7 +191,7 @@ function placePlayer(blocked: boolean[][], room: { w: number; h: number }) {
 }
 
 /** Клик по полу — идти туда по клеткам, обходя мебель. */
-function PlayerFloorPicker({ blocked }: { blocked: boolean[][] }) {
+function PlayerFloorPicker({ blocked }: { blocked: Occupancy }) {
   const room = useWorldStore((s) => s.world.room.size);
   const goal = useUiStore((s) => s.walkGoal);
   const { width, depth } = roomDimensions(room);

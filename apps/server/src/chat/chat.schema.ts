@@ -18,16 +18,28 @@ export const ChatContext = z.object({
   hour: z.number().int().min(0).max(23),
   /** Хозяин гуляет по комнате от первого лица. */
   ownerInside: z.boolean(),
+  /** Габариты комнаты в метрах и форма словами («г-образная»). Старый клиент не присылает. */
+  room: z
+    .object({ width: z.number().min(0).max(100), depth: z.number().min(0).max(100), area: z.number().min(0).max(10_000), shape: text(40) })
+    .optional(),
   /** Где вы с хозяином: в комнате или на прогулке в поле за домом. */
   place: z.enum(['room', 'field']).default('room'),
   /** Где гуляете: поле за домом или морской берег. */
   biome: z.enum(['meadow', 'beach']).default('meadow'),
   /** На прогулке персонаж с хозяином (иначе остался дома, и они переписываются). */
   together: z.boolean().default(true),
+  /** Комнаты дома, если их несколько, и в какой из них персонаж. */
+  rooms: list(
+    z.object({ id: z.string().regex(/^r\d{1,2}$/), name: text(30), width: z.number().min(0).max(100), depth: z.number().min(0).max(100) }),
+    12,
+  ).default([]),
+  characterRoom: text(30).optional(),
   objects: list(
     z.object({
       id: text(100),
       name: text(60),
+      /** В какой комнате стоит (если комнат несколько). */
+      room: text(30).optional(),
       state: text(160).optional(),
       /** Что с предметом можно сделать: от этого зависят инструменты модели. */
       can: list(z.enum(['light', 'water', 'music', 'books']), 4).default([]),

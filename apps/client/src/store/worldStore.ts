@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
-import type { Book, CharacterAppearance, ReadingProgress, GridPos, Photo, PlacedObject, Rotation, Track, World } from '@interna/shared';
+import type { Book, CharacterAppearance, ReadingProgress, GridPos, Photo, PlacedObject, RoomConfig, Rotation, Track, World } from '@interna/shared';
 import { DEFAULT_PERSONALITY, PERSONALITY_MAX } from '../character/personalities';
 import { buildOccupancy, nearestWalkable } from '../character/pathfinding';
 import { DEFAULT_TEMPLATE, ROOM_TEMPLATES } from './roomTemplates';
 import { CATALOG } from '../catalog/catalog';
+import { DEFAULT_SIZE, type RoomPlan } from '../scene/roomPlan';
+import type { HouseRoom } from '@interna/shared';
 
 /** Стартовая расстановка: её же возвращает кнопка «Сбросить комнату» (если шаблон не выбран). */
 const initialObjects: PlacedObject[] = DEFAULT_TEMPLATE.objects;
@@ -33,10 +35,28 @@ function upgradeWorld(world: World): World {
   return world;
 }
 
+/** Новые габариты, форма и планировка. Прямоугольная комната — без поля shape вовсе, одна комната — без layout. */
+function applyPlan(room: RoomConfig, plan: RoomPlan) {
+  room.size = { ...plan.size };
+  if (plan.shape) room.shape = { ...plan.shape };
+  else delete room.shape;
+  if (plan.layout) room.layout = copyOf(plan.layout);
+  else delete room.layout;
+}
+
+/** Копия обычных данных: план может прийти замороженным (из истории) или черновиком immer. */
+const copyOf = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** Комнату перестроили: если клетка персонажа теперь занята или это уже не пол — ставим на ближайшую свободную. */
+function settleCharacter(world: World) {
+  const free = nearestWalkable(buildOccupancy(world.room, world.objects), world.character.pos);
+  if (free) world.character.pos = free;
+}
+
 /** Стартовый мир нового человека: знакомство (онбординг) ещё впереди. */
 const initialWorld: World = {
   id: 'local',
-  room: { size: { w: 10, h: 10 }, floor: DEFAULT_TEMPLATE.floor, wall: DEFAULT_TEMPLATE.wall },
+  room: { size: DEFAULT_SIZE, floor: DEFAULT_TEMPLATE.floor, wall: DEFAULT_TEMPLATE.wall },
   objects: initialObjects,
   onboarded: false,
   character: {
@@ -73,8 +93,10 @@ interface WorldStore {
   setOnboarded: () => void;
   /** Заменить мир целиком: пришёл с сервера (вход с другого устройства, правки с телефона). */
   replaceWorld: (world: World) => void;
-  /** Пол и обои: id варианта из scene/roomStyles. */
-  setRoomStyle: (patch: { floor?: string; wall?: string }) => void;
+  /** Новый план комнаты и вещи, уже переставленные под него (editor/reshape). */
+  setRoomPlan: (plan: RoomPlan, objects: PlacedObject[]) => void;
+  /** Пол, обои (id варианта из scene/roomStyles) и название комнаты с этим номером. */
+  setRoomInfo: (index: number, patch: HouseRoom) => void;
   setLight: (id: string, on: boolean) => void;
   water: (id: string) => void;
   /** Прошло столько часов — растения подсохли (полностью — примерно за три дня). */
@@ -138,10 +160,10 @@ export const useWorldStore = create<WorldStore>()(
       resetRoom: () =>
         set((s) => {
           s.world.objects = structuredClone(initialObjects);
-          // Если старая клетка персонажа теперь занята — ставим его на ближайшую свободную.
-          const blocked = buildOccupancy(s.world.room.size, s.world.objects);
-          const free = nearestWalkable(blocked, s.world.character.pos);
-          if (free) s.world.character.pos = free;
+          // Стартовая расстановка рассчитана на стартовую комнату.
+          applyPlan(s.world.room, { size: DEFAULT_SIZE });
+          delete s.world.room.rooms;
+          settleCharacter(s.world);
           s.teleportSeq += 1;
         }),
       applyTemplate: (id) =>
@@ -149,6 +171,8 @@ export const useWorldStore = create<WorldStore>()(
           const template = ROOM_TEMPLATES.find((item) => item.id === id);
           if (!template) return;
           s.world.objects = structuredClone(template.objects);
+          applyPlan(s.world.room, { size: DEFAULT_SIZE });
+          delete s.world.room.rooms;
           s.world.room.floor = template.floor;
           s.world.room.wall = template.wall;
           s.world.character.pos = { ...template.character };
@@ -158,9 +182,29 @@ export const useWorldStore = create<WorldStore>()(
         set((s) => {
           s.world.onboarded = true;
         }),
-      setRoomStyle: (patch) =>
+      setRoomPlan: (plan, objects) =>
         set((s) => {
-          Object.assign(s.world.room, patch);
+          applyPlan(s.world.room, plan);
+          s.world.objects = objects;
+          settleCharacter(s.world);
+          // Комната стоит центром в начале координат: с новым размером сдвигаются все клетки, и персонаж тоже.
+          s.teleportSeq += 1;
+        }),
+      setRoomInfo: (index, { name, floor, wall }) =>
+        set((s) => {
+          const { room } = s.world;
+          // Отделка первой комнаты — это отделка «всей комнаты» из тех времён, когда она была одна.
+          if (index === 0) {
+            if (floor) room.floor = floor;
+            if (wall) room.wall = wall;
+          }
+          if (index === 0 && name === undefined) return;
+          room.rooms ??= [];
+          while (room.rooms.length <= index) room.rooms.push({});
+          const own = room.rooms[index]!;
+          if (name !== undefined) own.name = name.slice(0, 30);
+          if (index > 0 && floor) own.floor = floor;
+          if (index > 0 && wall) own.wall = wall;
         }),
       replaceWorld: (world) =>
         set((s) => {

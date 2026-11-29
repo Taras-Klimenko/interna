@@ -1,11 +1,21 @@
-import type { GridPos, GridSize, PlacedObject } from '@interna/shared';
+import type { GridPos, PlacedObject } from '@interna/shared';
 import { CATALOG } from '../catalog/catalog';
 import { rotatedFootprint } from '../scene/grid';
 import { FLAT_HEIGHT } from '../editor/placement';
+import { houseOf, type House, type RoomPlan } from '../scene/roomPlan';
 
-/** Карта занятых клеток: blocked[z][x] === true — пройти нельзя. */
-export function buildOccupancy(size: GridSize, objects: PlacedObject[]): boolean[][] {
-  const blocked = Array.from({ length: size.h }, () => Array<boolean>(size.w).fill(false));
+/** Где можно ходить: занятые клетки и стены между клетками. */
+export interface Occupancy {
+  /** cells[z][x] === true — пройти нельзя (мебель или не пол). */
+  cells: boolean[][];
+  /** Стены между комнатами и двери. */
+  house: House;
+}
+
+export function buildOccupancy(plan: RoomPlan, objects: PlacedObject[]): Occupancy {
+  const { size } = plan;
+  const house = houseOf(plan);
+  const blocked = Array.from({ length: size.h }, (_, z) => Array.from({ length: size.w }, (_, x) => !house.isFloor(x, z)));
   for (const object of objects) {
     const def = CATALOG[object.defId];
     // Ковры, плоские и настенные предметы не мешают ходить.
@@ -18,17 +28,17 @@ export function buildOccupancy(size: GridSize, objects: PlacedObject[]): boolean
       }
     }
   }
-  return blocked;
+  return { cells: blocked, house };
 }
 
-export function isWalkable(blocked: boolean[][], cell: GridPos) {
-  return blocked[cell.z]?.[cell.x] === false;
+export function isWalkable({ cells }: Occupancy, cell: GridPos) {
+  return cells[cell.z]?.[cell.x] === false;
 }
 
 /** Ближайшая свободная клетка (по расширяющимся квадратам) или null, если свободных нет. */
-export function nearestWalkable(blocked: boolean[][], from: GridPos): GridPos | null {
-  const h = blocked.length;
-  const w = blocked[0]?.length ?? 0;
+export function nearestWalkable(blocked: Occupancy, from: GridPos): GridPos | null {
+  const h = blocked.cells.length;
+  const w = blocked.cells[0]?.length ?? 0;
   for (let r = 0; r <= Math.max(w, h); r++) {
     for (let dz = -r; dz <= r; dz++) {
       for (let dx = -r; dx <= r; dx++) {
@@ -53,14 +63,15 @@ const DIRS = [
 ];
 
 /**
- * A* по сетке с диагоналями (без срезания углов о мебель).
+ * A* по сетке с диагоналями (без срезания углов о мебель и косяки). Сквозь стены — только в двери.
  * Возвращает клетки пути без стартовой, или null, если дойти нельзя.
  */
-export function findPath(blocked: boolean[][], start: GridPos, goal: GridPos): GridPos[] | null {
+export function findPath(blocked: Occupancy, start: GridPos, goal: GridPos): GridPos[] | null {
+  const { wallBetween } = blocked.house;
   if (!isWalkable(blocked, goal)) return null;
   if (start.x === goal.x && start.z === goal.z) return [];
 
-  const w = blocked[0]?.length ?? 0;
+  const w = blocked.cells[0]?.length ?? 0;
   const key = (p: GridPos) => p.z * w + p.x;
   const heuristic = (p: GridPos) => {
     const dx = Math.abs(p.x - goal.x);
@@ -74,7 +85,7 @@ export function findPath(blocked: boolean[][], start: GridPos, goal: GridPos): G
   const f = new Map<number, number>([[key(start), heuristic(start)]]);
 
   while (open.size > 0) {
-    // Комната маленькая (≈100 клеток), поэтому обычный перебор вместо кучи.
+    // Дом небольшой (сотни клеток), поэтому обычный перебор вместо кучи.
     let current: GridPos | undefined;
     let best = Infinity;
     for (const [k, p] of open) {
@@ -92,11 +103,14 @@ export function findPath(blocked: boolean[][], start: GridPos, goal: GridPos): G
     for (const dir of DIRS) {
       const next = { x: current.x + dir.x, z: current.z + dir.z };
       if (!isWalkable(blocked, next)) continue;
-      // По диагонали можно, только если обе соседние клетки свободны.
       if (dir.x !== 0 && dir.z !== 0) {
-        if (!isWalkable(blocked, { x: current.x + dir.x, z: current.z })) continue;
-        if (!isWalkable(blocked, { x: current.x, z: current.z + dir.z })) continue;
-      }
+        // По диагонали можно, только если обе соседние клетки свободны и нигде рядом нет стены.
+        const side = { x: current.x + dir.x, z: current.z };
+        const front = { x: current.x, z: current.z + dir.z };
+        if (!isWalkable(blocked, side) || !isWalkable(blocked, front)) continue;
+        if (wallBetween(current.x, current.z, side.x, side.z) || wallBetween(current.x, current.z, front.x, front.z)) continue;
+        if (wallBetween(side.x, side.z, next.x, next.z) || wallBetween(front.x, front.z, next.x, next.z)) continue;
+      } else if (wallBetween(current.x, current.z, next.x, next.z)) continue;
       const nk = key(next);
       const tentative = (g.get(ck) ?? Infinity) + dir.cost;
       if (tentative < (g.get(nk) ?? Infinity)) {

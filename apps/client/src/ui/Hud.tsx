@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { SettingsPanel } from './SettingsPanel';
+import { RoomTabs } from './RoomTabs';
 import { useUiStore, type Biome } from '../store/uiStore';
 import { BIOME_LABELS, TERRAINS } from '../field/biomes';
 import { PHASE_ICONS, PHASE_LABELS, phaseOf } from '../scene/timeOfDay';
@@ -206,6 +207,7 @@ export function Hud() {
         )}
       </div>
 
+      {!outside && !firstPerson && <RoomTabs />}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
       {walkMenu && (
         <WalkMenu

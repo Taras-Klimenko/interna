@@ -1,7 +1,8 @@
 import type { GridPos, GridSize, ObjectDef, PlacedObject } from '@interna/shared';
+import { houseOf } from '../scene/roomPlan';
 import { CATALOG } from '../catalog/catalog';
-import { buildOccupancy, findPath, isWalkable } from '../character/pathfinding';
-import { footprintCenter, rotatedFootprint } from '../scene/grid';
+import { buildOccupancy, findPath, isWalkable, type Occupancy } from '../character/pathfinding';
+import { cellCenter, footprintCenter, rotatedFootprint } from '../scene/grid';
 import { useWorldStore } from '../store/worldStore';
 import { useCharacterStore } from '../store/characterStore';
 import { useInteractionStore } from '../store/interactionStore';
@@ -111,7 +112,7 @@ const SIDE_PENALTY = 2;
 export function planApproach(
   object: PlacedObject,
   roomSize: GridSize,
-  blocked: boolean[][],
+  blocked: Occupancy,
   start: GridPos,
 ): { cells: GridPos[]; target: GridPos } | null {
   const def = CATALOG[object.defId];
@@ -135,6 +136,8 @@ export function planApproach(
   for (const { cell, side } of candidates) {
     if (cell.x < 0 || cell.z < 0 || cell.x >= roomSize.w || cell.z >= roomSize.h) continue;
     if (!isWalkable(blocked, cell)) continue;
+    // Клетка за стеной — не «рядом с предметом».
+    if (blocked.house.roomAt(cell.x, cell.z) !== blocked.house.roomAt(x, z)) continue;
     const cells = findPath(blocked, start, cell);
     if (!cells) continue;
     const score = pathLength(start, cells) + (side === front ? 0 : SIDE_PENALTY);
@@ -157,6 +160,8 @@ export interface PlannedAction {
   objectId: string;
   action: ActionId;
   arg?: string;
+  /** Вместо предмета — просто пройти в комнату с этим номером. */
+  room?: number;
 }
 
 /** Дела, которые персонаж выполнит следом за текущим (несколько просьб в одном ответе в разговоре). */
@@ -184,19 +189,43 @@ export function enqueueCharacterAction(planned: PlannedAction) {
   else startAction(planned, true);
 }
 
-function startAction({ objectId, action, arg }: PlannedAction, byCharacter: boolean) {
+/** Пройти в комнату: ближайшая к её середине клетка, до которой можно дойти. */
+function startWalkToRoom(index: number) {
+  const { world } = useWorldStore.getState();
+  const house = houseOf(world.room);
+  const room = house.rooms[index];
+  if (!room) return runNext();
+  const blocked = buildOccupancy(world.room, world.objects);
+  const middle = { x: room.x + (room.w - 1) / 2, z: room.z + (room.h - 1) / 2 };
+  const cells: GridPos[] = [];
+  for (let z = room.z; z < room.z + room.h; z++) for (let x = room.x; x < room.x + room.w; x++) if (house.roomAt(x, z) === index) cells.push({ x, z });
+  cells.sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z));
+  for (const goal of cells) {
+    if (!isWalkable(blocked, goal)) continue;
+    const path = findPath(blocked, world.character.pos, goal);
+    if (!path) continue;
+    // Уже там — поворачиваться и идти некуда.
+    const face = cellCenter(goal, world.room.size);
+    useCharacterStore.getState().walkForTask(path, goal, { objectId: '', action: 'visit', face });
+    return;
+  }
+  runNext();
+}
+
+function startAction({ objectId, action, arg, room }: PlannedAction, byCharacter: boolean) {
+  if (room !== undefined) return startWalkToRoom(room);
   const { world } = useWorldStore.getState();
   const object = world.objects.find((o) => o.id === objectId);
   const def = object && CATALOG[object.defId];
   if (!object || !def) return runNext();
 
   // От первого лица вы стоите рядом с предметом — делаете сами, сразу.
-  if (!byCharacter && playerCanReach(object, world.room.size)) {
+  if (!byCharacter && playerCanReach(object, world.room)) {
     ACTIONS[action].apply(objectId, arg);
     return;
   }
 
-  const blocked = buildOccupancy(world.room.size, world.objects);
+  const blocked = buildOccupancy(world.room, world.objects);
   const plan = planApproach(object, world.room.size, blocked, world.character.pos);
   if (!plan) {
     ACTIONS[action].apply(objectId, arg);

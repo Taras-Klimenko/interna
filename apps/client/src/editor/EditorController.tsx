@@ -4,12 +4,12 @@ import { Plane, Raycaster, Vector2, Vector3 } from 'three';
 import type { CameraControlsImpl } from '@react-three/drei';
 import type { GridPos, Rotation } from '@interna/shared';
 import { CATALOG } from '../catalog/catalog';
-import { facingOf, wallItemCenter, wallSpotAt } from './placement';
+import { needsOuterWall, wallItemCenter, wallSpotAt } from './placement';
 import { useEditorStore } from '../store/editorStore';
 import { useWorldStore } from '../store/worldStore';
 import { setCameraRotateLock } from '../scene/CameraRig';
 import { worldToCell } from '../scene/grid';
-import { isWallHidden } from '../scene/Room';
+import { canHangOn } from '../scene/wallView';
 
 /** Сдвиг больше стольких пикселей — уже перетаскивание, а не клик. */
 const DRAG_THRESHOLD_PX = 5;
@@ -47,17 +47,17 @@ export function EditorController() {
       const rect = canvas.getBoundingClientRect();
       ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
-      const room = useWorldStore.getState().world.room.size;
+      const { room } = useWorldStore.getState().world;
       const draftDef = CATALOG[useEditorStore.getState().draft?.defId ?? ''];
       if (draftDef?.mount) {
         WALL_LEVEL.constant = -wallItemCenter(draftDef);
         if (!raycaster.ray.intersectPlane(WALL_LEVEL, hit)) return null;
         // Вешаем только на видимые стены: на опущенной предмет спрятался бы вместе с ней.
-        const spot = wallSpotAt(hit.x, hit.z, room, draftDef.footprint.w, (rotation) => !isWallHidden(camera.position, facingOf(rotation)));
+        const spot = wallSpotAt(hit.x, hit.z, room, draftDef.footprint.w, (segment) => canHangOn(camera.position, segment), !needsOuterWall(draftDef.id));
         return { cell: spot.pos, rotation: spot.rotation };
       }
       if (!raycaster.ray.intersectPlane(FLOOR, hit)) return null;
-      const cell = worldToCell(hit.x, hit.z, room);
+      const cell = worldToCell(hit.x, hit.z, room.size);
       return cell && { cell };
     };
 
