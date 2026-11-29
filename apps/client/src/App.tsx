@@ -37,6 +37,12 @@ const MONITOR_AFTER_MS = 6_000;
 /** Читалка вместе с разбором книг — отдельный кусок кода: грузится, когда открывают книгу. */
 const Reader = lazy(() => import('./ui/Reader').then((module) => ({ default: module.Reader })));
 
+/** Затемнение при выходе из дома и возвращении. */
+function Fade() {
+  const fading = useUiStore((s) => s.fading);
+  return <div className="fade" data-on={fading} aria-hidden="true" />;
+}
+
 export function App() {
   const editing = useEditorStore((s) => s.active);
   const outside = useUiStore((s) => s.place === 'field');
@@ -153,6 +159,7 @@ export function App() {
           <Reader />
         </Suspense>
       )}
+      <Fade />
       <LoginScreen />
     </div>
   );

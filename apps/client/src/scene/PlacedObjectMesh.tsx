@@ -12,6 +12,8 @@ import { BooksOnShelf } from './BooksOnShelf';
 import { SpeakerModel } from './SpeakerModel';
 import { PhotoFrame } from './PhotoFrame';
 import { WindowModel } from './WindowModel';
+import { EntranceModel } from './EntranceModel';
+import { entranceWall } from '../field/home';
 import { useMusicStore } from '../audio/player';
 import { footprintCenter, rotatedFootprint, rotationToRadians, worldToCell } from './grid';
 import { setCameraRotateLock } from './CameraRig';
@@ -60,6 +62,7 @@ interface Props {
 /** Предмет в комнате: glTF-модель из каталога, а пока она грузится (или если модели нет) — блок-заглушка. */
 export function PlacedObjectMesh({ object, room, variant = 'normal', valid = true }: Props) {
   const editing = useEditorStore((s) => s.active);
+  const building = useEditorStore((s) => s.buildTool !== null);
   const selectedInEditor = useEditorStore((s) => s.selectedId === object.id);
   const selectedInRoom = useInteractionStore((s) => s.selectedId === object.id);
   const selected = variant === 'normal' && (editing ? selectedInEditor : selectedInRoom);
@@ -117,7 +120,7 @@ export function PlacedObjectMesh({ object, room, variant = 'normal', valid = tru
     useInteractionStore.getState().select(object.id);
   };
 
-  const draggable = editing && !ghost;
+  const draggable = editing && !building && !ghost;
   const clickable = !editing && !ghost && hasInteractions(def);
   const cursor = draggable ? 'grab' : clickable ? 'pointer' : null;
   const details = MODEL_DETAILS[def.id];
@@ -140,6 +143,8 @@ export function PlacedObjectMesh({ object, room, variant = 'normal', valid = tru
           <PhotoFrame def={def} look={look} photo={object.state.display?.photo} side={side} />
         ) : details?.procedural === 'window' ? (
           <WindowModel def={def} look={look} side={side} />
+        ) : details?.procedural === 'entrance' ? (
+          <EntranceModel def={def} look={look} side={side} wall={entranceWall(object, roomSize)} />
         ) : def.model ? (
           <Suspense fallback={placeholder}>
             <FurnitureModel url={def.model} look={look} shadeMaterial={details?.shadeMaterial} castShadow={!flat} />

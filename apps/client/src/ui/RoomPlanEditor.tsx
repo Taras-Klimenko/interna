@@ -89,6 +89,9 @@ export function RoomPlanEditor() {
       <button type="button" className="book-submit plan-open" onClick={() => useEditorStore.getState().setDrawing(true)}>
         ✏️ Нарисовать план
       </button>
+      <button type="button" className="chip plan-build" onClick={() => useEditorStore.getState().setBuildTool('room')}>
+        🧱 Строить прямо в комнате
+      </button>
 
       <span className="style-picker-label">{custom ? 'Вместо своего плана — готовый' : 'Комнаты'}</span>
       <div className="chip-row plan-kinds" role="group" aria-label="Планировка">

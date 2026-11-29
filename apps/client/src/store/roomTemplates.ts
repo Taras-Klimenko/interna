@@ -41,6 +41,8 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
       // Пустая рамка над тумбочкой: ждёт ваше фото. Окно над комодом.
       { id: 'o12', defId: 'photoFrame', pos: { x: 2, z: 0 }, rotation: 0, state: {} },
       { id: 'o13', defId: 'window', pos: { x: 7, z: 0 }, rotation: 0, state: {} },
+      // Входная дверь — в правой стене: на остальных места нет.
+      { id: 'o14', defId: 'entrance', pos: { x: 9, z: 2 }, rotation: 90, state: {} },
     ],
   },
   {
@@ -65,6 +67,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
       { id: 'o12', defId: 'plant', pos: { x: 9, z: 5 }, rotation: 0, state: { needs: { water: 0.7 } } },
       { id: 'o13', defId: 'speaker', pos: { x: 9, z: 9 }, rotation: 0, state: {} },
       { id: 'o14', defId: 'plantSmall', pos: { x: 6, z: 9 }, rotation: 0, state: { needs: { water: 0.8 } } },
+      { id: 'o15', defId: 'entrance', pos: { x: 0, z: 2 }, rotation: 270, state: {} },
     ],
   },
   {
@@ -88,6 +91,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
       { id: 'o11', defId: 'plantSmall', pos: { x: 6, z: 0 }, rotation: 0, state: { needs: { water: 0.9 } } },
       { id: 'o12', defId: 'speaker', pos: { x: 9, z: 6 }, rotation: 90, state: {} },
       { id: 'o13', defId: 'bookshelf', pos: { x: 0, z: 5 }, rotation: 270, state: {} },
+      { id: 'o14', defId: 'entrance', pos: { x: 0, z: 7 }, rotation: 270, state: {} },
     ],
   },
 ];

@@ -48,6 +48,10 @@ interface UiStore {
   setAppearanceEditor: (open: boolean) => void;
   /** Комнату закрывает полноэкранный редактор внешности — её можно не рисовать. */
   roomCovered: boolean;
+  /** Дом перестроили, и он сдвинулся в сцене на столько метров. */
+  houseMoved: { x: number; z: number; seq: number };
+  /** Экран погас на мгновение: выходим из дома или возвращаемся. */
+  fading: boolean;
 }
 
 /** Места для прогулки: поле с цветами за домом и морской берег. */
@@ -72,6 +76,8 @@ export const useUiStore = create<UiStore>()((set) => ({
   appearanceEditor: false,
   setAppearanceEditor: (appearanceEditor) => set({ appearanceEditor }),
   roomCovered: false,
+  houseMoved: { x: 0, z: 0, seq: 0 },
+  fading: false,
   walkTogether: (() => {
     try {
       return localStorage.getItem(TOGETHER_KEY) !== 'false';

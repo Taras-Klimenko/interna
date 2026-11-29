@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { SettingsPanel } from './SettingsPanel';
 import { RoomTabs } from './RoomTabs';
 import { useUiStore, type Biome } from '../store/uiStore';
-import { BIOME_LABELS, TERRAINS } from '../field/biomes';
+import { BIOME_LABELS } from '../field/biomes';
+import { findEntrance } from '../field/home';
+import { addEntrance, goForWalk, goHome } from '../interaction/walks';
 import { PHASE_ICONS, PHASE_LABELS, phaseOf } from '../scene/timeOfDay';
 import { useRoomHour } from './useRoomHour';
 import { useEditorStore } from '../store/editorStore';
@@ -10,7 +12,7 @@ import { AccountBadge } from './AccountBadge';
 import { useChatStore } from '../store/chatStore';
 import { useAccountStore } from '../store/accountStore';
 import { useInteractionStore } from '../store/interactionStore';
-import { callCompanion, resetWalk } from '../field/fieldState';
+import { callCompanion } from '../field/fieldState';
 import { DEFAULT_CHARACTER_NAME, useWorldStore } from '../store/worldStore';
 
 /** Взять персонажа на прогулку или отпустить домой. Позвали посреди прогулки — он догоняет. */
@@ -29,16 +31,6 @@ function toggleCompanion() {
   }
 }
 
-/** На прогулку — в поле за домом или на пляж. Из комнаты или прямо с другой прогулки: персонаж (если гуляет с вами) — рядом. */
-function goOutside(biome: Biome) {
-  useEditorStore.getState().setActive(false);
-  useUiStore.getState().setFirstPerson(false);
-  useInteractionStore.getState().reset();
-  useUiStore.getState().setBiome(biome);
-  resetWalk(TERRAINS[biome].start);
-  useUiStore.getState().setPlace('field');
-}
-
 const BIOMES: Biome[] = ['meadow', 'beach'];
 
 export function Hud() {
@@ -52,6 +44,7 @@ export function Hud() {
   const phase = phaseOf(useRoomHour());
   const firstPerson = useUiStore((s) => s.firstPerson) && !editing;
   const setFirstPerson = useUiStore((s) => s.setFirstPerson);
+  const building = useEditorStore((s) => s.buildTool !== null);
   const outside = useUiStore((s) => s.place === 'field');
   const biome = useUiStore((s) => s.biome);
   /** Открыт выбор, куда пойти гулять. */
@@ -99,9 +92,9 @@ export function Hud() {
         <AccountBadge />
       </header>
 
-      <div className="hud-toolbar" role="toolbar" aria-label="Камера">
+      <div className="hud-toolbar" role="toolbar" aria-label="Камера" hidden={building}>
         {outside && (
-          <button type="button" className="hud-inside" onClick={() => useUiStore.getState().setPlace('room')} title="Вернуться в комнату">
+          <button type="button" className="hud-inside" onClick={() => goHome(false)} title="Вернуться в комнату">
             <span aria-hidden="true">⌂</span>
             <span className="hud-time-label">Домой</span>
           </button>
@@ -207,14 +200,14 @@ export function Hud() {
         )}
       </div>
 
-      {!outside && !firstPerson && <RoomTabs />}
+      {!outside && !firstPerson && !building && <RoomTabs />}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
       {walkMenu && (
         <WalkMenu
           current={outside ? biome : null}
           onPick={(next) => {
             setWalkMenu(false);
-            goOutside(next);
+            goForWalk(next);
           }}
           onClose={() => setWalkMenu(false)}
         />
@@ -227,7 +220,7 @@ export function Hud() {
           </p>
           <p className="hud-hint hud-hint-touch">Тап по земле — идти · потяните — осмотреться</p>
         </>
-      ) : editing ? (
+      ) : building ? null : editing ? (
         <>
           <p className="hud-hint hud-hint-desktop">
             Выберите предмет в каталоге и кликните по полу · перетащите предмет, чтобы передвинуть · R — повернуть · Del — убрать · Esc — отмена
@@ -269,6 +262,9 @@ function WalkMenu({ current, onPick, onClose }: { current: Biome | null; onPick:
     };
   }, [onClose]);
 
+  // Двери на улицу ещё нет — предложим поставить.
+  const noDoor = useWorldStore((s) => !findEntrance(s.world.objects)) && current === null;
+
   return (
     <div className="walk-menu" role="menu" aria-label="Куда пойти">
       {BIOMES.map((item) => (
@@ -282,6 +278,25 @@ function WalkMenu({ current, onPick, onClose }: { current: Biome | null; onPick:
           </span>
         </button>
       ))}
+      {noDoor && (
+        <button
+          type="button"
+          role="menuitem"
+          className="walk-option walk-door"
+          onClick={() => {
+            addEntrance();
+            onClose();
+          }}
+        >
+          <span className="walk-icon" aria-hidden="true">
+            🚪
+          </span>
+          <span>
+            <span className="walk-label">Поставить входную дверь</span>
+            <span className="walk-title">Выходить и возвращаться через неё</span>
+          </span>
+        </button>
+      )}
     </div>
   );
 }

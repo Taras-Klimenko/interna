@@ -2519,3 +2519,165 @@ button {
     font-size: 15px;
   }
 }
+
+/* Масштаб чертежа */
+.plan-draw-zoom {
+  position: absolute;
+  top: 68px;
+  right: 16px;
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(74, 59, 49, 0.1);
+}
+
+.plan-draw-zoom button {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.plan-draw-zoom button:hover:not(:disabled) {
+  background: rgba(201, 132, 95, 0.12);
+}
+
+.plan-draw-zoom button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.plan-draw-gestures {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .plan-draw-gestures {
+    display: inline;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Подсказки разной длины: высота постоянная, чтобы чертёж не прыгал при смене инструмента. */
+  .plan-draw-hint {
+    min-height: 3.9em;
+  }
+}
+
+/* Затемнение при выходе из дома и возвращении */
+.fade {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: #2a211b;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.fade[data-on='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.walk-door {
+  border-top: 1px solid var(--panel-border);
+  border-radius: 0 0 10px 10px;
+}
+
+/* Стройка в 3D */
+.plan-build {
+  display: block;
+  width: 100%;
+  margin: -6px 0 14px;
+}
+
+.panel[hidden],
+.hud-toolbar[hidden] {
+  display: none;
+}
+
+.build-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 3;
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  transform: translateX(-50%);
+}
+
+.build-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  box-shadow: 0 6px 24px rgba(74, 59, 49, 0.12);
+}
+
+.build-bar-head .plan-draw-hint {
+  flex: 1;
+  max-width: none;
+  width: 0;
+  min-width: 180px;
+  min-height: 2.6em;
+  text-align: left;
+}
+
+.build-bar-head .book-submit {
+  padding: 0 16px;
+}
+
+.build-bar-head .chip {
+  white-space: nowrap;
+}
+
+.build-label {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(74, 59, 49, 0.88);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .build-camera-mouse {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .build-bar {
+    bottom: 8px;
+    width: calc(100% - 16px);
+  }
+
+  .build-bar-head {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .build-bar-head .plan-draw-hint {
+    flex: none;
+    width: 100%;
+  }
+
+  /* Над панелью стройки: иначе сообщение окажется под ней. */
+  .build-bar ~ .notice {
+    bottom: 250px;
+  }
+}

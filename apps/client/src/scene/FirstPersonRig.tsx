@@ -8,6 +8,7 @@ import { useInteractionStore } from '../store/interactionStore';
 import { buildOccupancy, findPath, nearestWalkable, type Occupancy } from '../character/pathfinding';
 import { cellCenter, roomDimensions, worldToCell } from './grid';
 import { EYE_HEIGHT, canStand, player } from './player';
+import { goForWalk, steppedIntoDoor } from '../interaction/walks';
 
 const FOV = 70;
 const WALK_SPEED = 1.5;
@@ -146,6 +147,12 @@ export function FirstPersonRig() {
         dx = (tx / dist) * move;
         dz = (tz / dist) * move;
       }
+    }
+
+    // Шагнули во входную дверь — на прогулку, туда же, где гуляли в прошлый раз.
+    if ((dx || dz) && steppedIntoDoor(player.x, player.z, dx, dz)) {
+      player.route = [];
+      goForWalk(useUiStore.getState().biome);
     }
 
     if (dx || dz) {

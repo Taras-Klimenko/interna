@@ -28,6 +28,12 @@ export function shoreX(z: number) {
 /** Сколько метров до воды: больше нуля — суша, меньше — море. */
 export const inland = (x: number, z: number) => shoreX(z) - x;
 
+/** Дверь вашего дома на прогулке: выше места, откуда она начинается, лицом к морю. */
+export const BEACH_HOME = { x: shoreX(0) - 15, z: 0, out: { x: 1, z: 0 } };
+/** 0 — место для дома, 1 — дальше от него. */
+const homeFlat = (x: number, z: number) => smoothstep(13, 22, Math.hypot(x - (BEACH_HOME.x - 6), z));
+const nearHome = (x: number, z: number) => Math.hypot(x - (BEACH_HOME.x - 6), z) < 15;
+
 /** Дюны: сколько их «проступает» в этой точке суши (0 — пляж, 1 — гряда дюн). */
 const duneMask = (d: number) => smoothstep(16, 34, d);
 
@@ -42,14 +48,15 @@ export function heightAt(x: number, z: number) {
     return -(out * 0.07 + Math.max(0, out - 7) * 0.22) + ripple;
   }
   const dunes = (noise.noise(x / 17, z / 17) * 0.5 + 0.5) * 2.4 + noise.noise(x / 6.5, z / 6.5) * 0.35;
-  return d * 0.045 + duneMask(d) * dunes + ripple;
+  // Там, где стоит дом, дюн нет — только пологий песок.
+  return d * 0.045 + duneMask(d) * homeFlat(x, z) * dunes + ripple;
 }
 
 /** Где на дюнах растёт трава (0 — голый песок, 1 — густо). */
 export function grassiness(x: number, z: number) {
   const d = inland(x, z);
   const patches = noise.noise(x / 9 + 50, z / 9 - 20) * 0.5 + 0.5;
-  return duneMask(d) * Math.max(0, Math.min(1, (patches - 0.25) * 1.8));
+  return duneMask(d) * homeFlat(x, z) * Math.max(0, Math.min(1, (patches - 0.25) * 1.8));
 }
 
 const WET_SAND = new Color('#a98b60');
@@ -88,7 +95,7 @@ function obstaclesOf(cx: number, cz: number): Obstacle[] {
     for (let j = 0; j < perSide; j++) {
       const rnd = random(chunkSeed(cx * 13 + i * 5 + 1, cz * 17 + j * 3 - 9) ^ SEED);
       const spot = () => ({ x: ox + (i + 0.1 + rnd() * 0.8) * (CHUNK_SIZE / perSide), z: oz + (j + 0.1 + rnd() * 0.8) * (CHUNK_SIZE / perSide) });
-      const nearStart = (x: number, z: number) => Math.hypot(x - BEACH_START.x, z - BEACH_START.z) < CLEARING;
+      const nearStart = (x: number, z: number) => Math.hypot(x - BEACH_START.x, z - BEACH_START.z) < CLEARING || nearHome(x, z);
 
       // Пальмы — над полосой прибоя и на дюнах, чаще всего у верхнего края пляжа.
       {

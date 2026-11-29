@@ -43,8 +43,8 @@ const noise = new SimplexNoise({ random: random(SEED) });
 /** Высота земли в точке: пологие холмы, у дома (около нуля) — почти ровно. */
 export function heightAt(x: number, z: number) {
   const hills = noise.noise(x / 70, z / 70) * 2.4 + noise.noise(x / 23, z / 23) * 0.55 + noise.noise(x / 9, z / 9) * 0.12;
-  // У дома земля ровная, дальше холмы набирают силу.
-  const calm = Math.min(1, Math.hypot(x, z) / 18);
+  // У дома (он стоит за вашей спиной) земля ровная, дальше холмы набирают силу.
+  const calm = Math.min(1, Math.max(0, Math.hypot(x, z - 8) - 11) / 16);
   return hills * calm;
 }
 
@@ -95,6 +95,10 @@ const ROCK_CHANCE = 0.2;
 const TRUNK_RADIUS = 0.35;
 /** У дома — открытая поляна. */
 const CLEARING = 10;
+/** Дверь вашего дома на прогулке: позади места, откуда она начинается, лицом в поле. */
+export const MEADOW_HOME = { x: 0, z: 4.4, out: { x: 0, z: -1 } };
+/** Где может стоять дом (он бывает до 12 × 12 м): тут ничего крупного не растёт. */
+const nearHome = (x: number, z: number) => z > 2 && Math.hypot(x, z - 11) < 18;
 
 const pick = <T>(list: T[], value: number) => list[Math.min(list.length - 1, Math.floor(value * list.length))]!;
 
@@ -110,7 +114,7 @@ function obstaclesOf(cx: number, cz: number): Obstacle[] {
 
       if (rnd() < TREE_CHANCE) {
         const { x, z } = spot();
-        if (Math.hypot(x, z) >= CLEARING) {
+        if (Math.hypot(x, z) >= CLEARING && !nearHome(x, z)) {
           const scale = 0.8 + rnd() * 0.45;
           const model = rnd() < 0.35 ? pick(PINES, rnd()) : pick(TREES, rnd());
           result.push({ model, x, z, rotation: rnd() * Math.PI * 2, scale, radius: TRUNK_RADIUS * scale });
@@ -118,7 +122,7 @@ function obstaclesOf(cx: number, cz: number): Obstacle[] {
       }
       if (rnd() < BUSH_CHANCE) {
         const { x, z } = spot();
-        if (Math.hypot(x, z) >= CLEARING * 0.6) {
+        if (Math.hypot(x, z) >= CLEARING * 0.6 && !nearHome(x, z)) {
           const scale = 0.75 + rnd() * 0.5;
           const model = pick(BUSHES, rnd());
           result.push({ model, x, z, rotation: rnd() * Math.PI * 2, scale, radius: (NATURE[model]?.radius ?? 0.5) * 0.6 * scale });
@@ -126,7 +130,7 @@ function obstaclesOf(cx: number, cz: number): Obstacle[] {
       }
       if (rnd() < ROCK_CHANCE) {
         const { x, z } = spot();
-        if (Math.hypot(x, z) >= CLEARING * 0.6) {
+        if (Math.hypot(x, z) >= CLEARING * 0.6 && !nearHome(x, z)) {
           const scale = 0.6 + rnd() * 0.8;
           const model = pick(ROCKS, rnd());
           result.push({ model, x, z, rotation: rnd() * Math.PI * 2, scale, radius: (NATURE[model]?.radius ?? 0.6) * 0.75 * scale });

@@ -5,36 +5,18 @@ import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 import { CATALOG } from '../catalog/catalog';
 import { footprintOf, isFlat } from '../editor/placement';
-import { addFloor, doorAt, doorSpot, drawRoom, drawWall, eraseAt, eraseWall, removeFloor, startWork, toggleDoor, type PlanWork, type Rect } from '../editor/customPlan';
-import { DOOR_WIDTH, edgeKey, floorOutlines, houseOf, parseEdge, roomName } from '../scene/roomPlan';
+import { startWork, type PlanWork } from '../editor/customPlan';
+import { TOOLS, meters, previewOf, strokeOf, type Point, type StrokePreview, type Tool } from '../editor/strokes';
+import { DOOR_WIDTH, floorOutlines, houseOf, roomName } from '../scene/roomPlan';
+import { PlanTools } from './BuildBar';
 import { Notice } from './Notice';
-
-type Tool = 'room' | 'wall' | 'door' | 'erase' | 'floor' | 'cut';
-
-const TOOLS: { id: Tool; icon: string; label: string; hint: string }[] = [
-  { id: 'room', icon: '▭', label: 'Комната', hint: 'Проведите по диагонали — получится комната. Можно внутри дома или рядом с ним: пристройка соединится дверью.' },
-  { id: 'wall', icon: '╱', label: 'Стена', hint: 'Проведите линию — встанет стена. Замкнёте со всех сторон — получится новая комната.' },
-  { id: 'door', icon: '🚪', label: 'Дверь', hint: 'Нажмите на стену — появится дверь, нажмите на дверь — она исчезнет. Двери — только между комнатами.' },
-  { id: 'erase', icon: '⌫', label: 'Стереть', hint: 'Нажмите на стену — исчезнет весь кусок до угла. Проведите вдоль стены — только эта часть.' },
-  { id: 'floor', icon: '＋', label: 'Пол', hint: 'Проведите по диагонали — комната рядом станет больше.' },
-  { id: 'cut', icon: '－', label: 'Убрать пол', hint: 'Проведите по диагонали — этой части дома не станет. Так делаются вырезы и дворики.' },
-];
-const RECT_TOOLS = new Set<Tool>(['room', 'floor', 'cut']);
 
 const ROOM_TINTS = ['#fff6ea', '#f3efe0', '#eef3ea', '#eaf0f5', '#f4eaf1', '#f7ece6'];
 /** Сколько пустых клеток вокруг дома: сюда можно пристраивать. */
 const MARGIN = 4;
-/** На таком расстоянии (в клетках) нажатие ещё попадает в стену. */
-const EDGE_REACH = 0.75;
-
-const meters = (cells: number) => (cells * CELL_SIZE).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+/** Ближе не увеличиваем: столько клеток по большей стороне. */
+const MIN_VIEW = 8;
 const squareMeters = (cells: number) => (cells * CELL_SIZE * CELL_SIZE).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
-
-/** Точка на чертеже в клетках (дробная). */
-interface Point {
-  u: number;
-  v: number;
-}
 
 /**
  * Чертёж: план дома сверху на весь экран, инструменты внизу. Каждый штрих сразу меняет дом (и его можно отменить):
@@ -58,23 +40,50 @@ export function PlanDraw() {
     return () => useUiStore.setState({ roomCovered: false });
   }, []);
 
-  // Видимая часть чертежа. Дом вырос влево или назад — клетки сдвинулись: сдвигаем вид, чтобы картинка не прыгала.
-  const fit = () => ({ x: -MARGIN, z: -MARGIN, w: room.size.w + MARGIN * 2, h: room.size.h + MARGIN * 2 });
-  const [view, setView] = useState(fit);
+  // Видимая часть чертежа. Пока её не двигали руками, дом виден целиком, а когда приблизили — вид только сдвигается вместе с клетками.
+  const whole = { x: -MARGIN, z: -MARGIN, w: room.size.w + MARGIN * 2, h: room.size.h + MARGIN * 2 };
+  const [view, setView] = useState(whole);
+  const [zoomed, setZoomed] = useState(false);
   useEffect(() => {
-    // У края не осталось места (или после отмены дом ушёл из вида) — показываем его заново целиком.
     setView((v) => {
       const tight = v.x > -2 || v.z > -2 || v.x + v.w < room.size.w + 2 || v.z + v.h < room.size.h + 2;
       const loose = v.w > room.size.w + MARGIN * 4 || v.h > room.size.h + MARGIN * 4;
-      return tight || loose ? { x: -MARGIN, z: -MARGIN, w: room.size.w + MARGIN * 2, h: room.size.h + MARGIN * 2 } : v;
+      return !zoomed && (tight || loose) ? { x: -MARGIN, z: -MARGIN, w: room.size.w + MARGIN * 2, h: room.size.h + MARGIN * 2 } : v;
     });
-  }, [room.size.w, room.size.h]);
+  }, [room.size.w, room.size.h, zoomed]);
 
-  const apply = (change: (work: PlanWork) => void, autoDoors = true) => {
-    const shift = useEditorStore.getState().drawPlan(change, autoDoors);
+  /** Дом вырос влево или назад — клетки сдвинулись: сдвигаем вид, чтобы картинка не прыгала. */
+  const follow = (shift: GridPos | null) => {
     if (shift && (shift.x || shift.z)) setView((v) => ({ ...v, x: v.x + shift.x, z: v.z + shift.z }));
   };
-  const undo = () => useEditorStore.getState().undoReshape();
+  const apply = (change: (work: PlanWork) => void, autoDoors = true) => follow(useEditorStore.getState().drawPlan(change, autoDoors));
+  const undo = () => follow(useEditorStore.getState().undoReshape());
+
+  /** Изменить масштаб в k раз так, чтобы точка чертежа p оказалась под точкой экрана (sx, sy). */
+  const zoomTo = (base: typeof view, k: number, p: Point, sx: number, sy: number) => {
+    const rect = svg.current?.getBoundingClientRect();
+    if (!rect) return;
+    const limit = Math.max(whole.w, whole.h) * 1.4;
+    const w = Math.min(Math.max(base.w / k, (base.w * MIN_VIEW) / Math.max(base.w, base.h)), (base.w * limit) / Math.max(base.w, base.h));
+    const h = (base.h * w) / base.w;
+    // Чертёж вписан в экран целиком: пикселей в клетке столько.
+    const pixels = Math.min(rect.width / w, rect.height / h);
+    const center = { x: p.u - (sx - rect.left - rect.width / 2) / pixels, z: p.v - (sy - rect.top - rect.height / 2) / pixels };
+    // Не даём уехать от дома: середина экрана — над ним или рядом.
+    const cx = Math.min(Math.max(center.x, -2), room.size.w + 2);
+    const cz = Math.min(Math.max(center.z, -2), room.size.h + 2);
+    setView({ x: cx - w / 2, z: cz - h / 2, w, h });
+    setZoomed(true);
+  };
+  const zoomStep = (k: number) => {
+    const rect = svg.current?.getBoundingClientRect();
+    if (rect) zoomTo(view, k, { u: view.x + view.w / 2, v: view.z + view.h / 2 }, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  };
+  const showWhole = () => {
+    setZoomed(false);
+    setView(whole);
+  };
+
   const close = () => useEditorStore.getState().setDrawing(false);
 
   useEffect(() => {
@@ -91,47 +100,80 @@ export function PlanDraw() {
     return () => window.removeEventListener('keydown', onKey);
   }, [drag]);
 
-  const pointAt = (e: PointerEvent): Point => {
+  const pointAt = (e: { clientX: number; clientY: number }): Point => {
     const matrix = svg.current?.getScreenCTM()?.inverse();
     if (!matrix) return { u: 0, v: 0 };
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix);
     return { u: p.x, v: p.y };
   };
 
+  // Два пальца (или правая кнопка мыши) двигают чертёж, один — рисует.
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pan = useRef<{ base: typeof view; at: Point; distance: number } | null>(null);
+  const grip = () => {
+    const [a, b] = [...pointers.current.values()];
+    if (!a) return null;
+    return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) } : { ...a, distance: 1 };
+  };
+  const startPan = () => {
+    const now = grip();
+    if (now) pan.current = { base: view, at: pointAt({ clientX: now.x, clientY: now.y }), distance: Math.max(1, now.distance) };
+    setDrag(null);
+    setHover(null);
+  };
+
+  // Колесо — увеличение под курсором. Слушатель не пассивный: страница при этом не прокручивается.
+  const onWheel = useRef<(e: WheelEvent) => void>(() => undefined);
+  onWheel.current = (e) => {
+    e.preventDefault();
+    zoomTo(view, Math.exp(-e.deltaY * 0.0015), pointAt(e), e.clientX, e.clientY);
+  };
+  useEffect(() => {
+    const canvas = svg.current;
+    const listener = (e: WheelEvent) => onWheel.current(e);
+    canvas?.addEventListener('wheel', listener, { passive: false });
+    return () => canvas?.removeEventListener('wheel', listener);
+  }, []);
+
   const onDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (!e.isPrimary || e.button !== 0) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size > 1 || e.button === 1 || e.button === 2) {
+      startPan();
+      return;
+    }
+    if (e.button !== 0 || pan.current) return;
     const p = pointAt(e);
     setDrag({ from: p, to: p });
     setHover(null);
   };
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
-    if (!e.isPrimary) return;
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pan.current) {
+      const now = grip();
+      if (now) zoomTo(pan.current.base, pointers.current.size > 1 ? Math.max(1, now.distance) / pan.current.distance : 1, pan.current.at, now.x, now.y);
+      return;
+    }
     const p = pointAt(e);
     if (drag) setDrag({ ...drag, to: p });
     else if (e.pointerType === 'mouse') setHover(p);
   };
+  /** Палец или кнопку отпустили. true — это был конец сдвига, а не рисования. */
+  const release = (e: PointerEvent<SVGSVGElement>) => {
+    pointers.current.delete(e.pointerId);
+    if (!pan.current) return false;
+    // Остался один палец — ждём, пока отпустят и его: рисовать им сейчас никто не собирался.
+    if (pointers.current.size === 0) pan.current = null;
+    else startPan();
+    return true;
+  };
   const onUp = (e: PointerEvent<SVGSVGElement>) => {
-    if (!e.isPrimary || !drag) return;
+    if (release(e) || !drag) return;
     const { from } = drag;
     const to = pointAt(e);
     setDrag(null);
-    if (RECT_TOOLS.has(tool)) {
-      const rect = rectOf(from, to);
-      apply((w) => (tool === 'room' ? drawRoom(w, rect) : tool === 'floor' ? addFloor(w, rect) : removeFloor(w, rect)));
-      return;
-    }
-    if (tool === 'door') {
-      const edge = nearestEdge(work, to);
-      if (edge) apply((w) => void toggleDoor(w, edge), !doorAt(work, edge));
-      return;
-    }
-    const [a, b] = lineOf(from, to);
-    if (a.x !== b.x || a.z !== b.z) apply((w) => (tool === 'wall' ? drawWall(w, a, b) : eraseWall(w, a, b)));
-    else if (tool === 'erase') {
-      const edge = nearestEdge(work, to);
-      if (edge) apply((w) => eraseAt(w, edge));
-    }
+    const stroke = strokeOf(tool, from, to, work);
+    if (stroke) apply(stroke.change, stroke.autoDoors);
   };
 
   const active = TOOLS.find((item) => item.id === tool)!;
@@ -163,7 +205,11 @@ export function PlanDraw() {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={(e) => {
+          release(e);
+          setDrag(null);
+        }}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerLeave={() => setHover(null)}
       >
         <defs>
@@ -223,51 +269,30 @@ export function PlanDraw() {
             </text>
           );
         })}
-        <Preview tool={tool} drag={drag} hover={hover} work={work} />
+        <Preview preview={previewOf(tool, drag, hover, work)} />
       </svg>
 
+      <div className="plan-draw-zoom" role="group" aria-label="Масштаб">
+        <button type="button" onClick={() => zoomStep(1.4)} aria-label="Ближе" title="Ближе (колесо)">
+          +
+        </button>
+        <button type="button" onClick={() => zoomStep(1 / 1.4)} aria-label="Дальше" title="Дальше (колесо)">
+          −
+        </button>
+        <button type="button" onClick={showWhole} disabled={!zoomed} aria-label="Весь дом" title="Весь дом">
+          ⤢
+        </button>
+      </div>
+
       <footer className="plan-draw-footer">
-        <p className="plan-draw-hint">{active.hint}</p>
-        <div className="plan-draw-tools" role="toolbar" aria-label="Инструменты">
-          {TOOLS.map((item) => (
-            <button key={item.id} type="button" aria-pressed={tool === item.id} onClick={() => setTool(item.id)}>
-              <span aria-hidden="true">{item.icon}</span>
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <p className="plan-draw-hint">
+          {active.hint} <span className="plan-draw-gestures">Два пальца — сдвинуть и увеличить.</span>
+        </p>
+        <PlanTools tool={tool} onPick={setTool} />
       </footer>
       <Notice notice={notice} />
     </div>
   );
-}
-
-/** Прямоугольник из целых клеток между двумя точками (хотя бы одна клетка). */
-function rectOf(a: Point, b: Point): Rect {
-  const [x0, x1] = [Math.floor(Math.min(a.u, b.u)), Math.floor(Math.max(a.u, b.u))];
-  const [z0, z1] = [Math.floor(Math.min(a.v, b.v)), Math.floor(Math.max(a.v, b.v))];
-  return { x: x0, z: z0, w: x1 - x0 + 1, h: z1 - z0 + 1 };
-}
-
-/** Отрезок по узлам сетки: от первой точки по горизонтали или вертикали — куда протянули сильнее. */
-function lineOf(a: Point, b: Point): [GridPos, GridPos] {
-  const from = { x: Math.round(a.u), z: Math.round(a.v) };
-  const to = { x: Math.round(b.u), z: Math.round(b.v) };
-  return [from, Math.abs(b.u - a.u) >= Math.abs(b.v - a.v) ? { x: to.x, z: from.z } : { x: from.x, z: to.z }];
-}
-
-/** Ближайшая к точке стена или дверь. */
-function nearestEdge(work: PlanWork, p: Point): string | null {
-  let best: { key: string; distance: number } | null = null;
-  const keys = [...work.walls, ...work.doors.flatMap((door) => Array.from({ length: DOOR_WIDTH }, (_, k) => edgeKey(door.alongX, door.line, door.at + k)))];
-  for (const key of keys) {
-    const { alongX, line, i } = parseEdge(key);
-    const along = alongX ? p.u : p.v;
-    const across = alongX ? p.v : p.u;
-    const distance = Math.hypot(across - line, Math.max(i - along, along - i - 1, 0));
-    if (distance <= EDGE_REACH && (!best || distance < best.distance)) best = { key, distance };
-  }
-  return best?.key ?? null;
 }
 
 const linePath = (alongX: boolean, line: number, from: number, length: number) => (alongX ? `M${from} ${line}h${length}` : `M${line} ${from}v${length}`);
@@ -303,46 +328,37 @@ function labelSpot(house: ReturnType<typeof houseOf>, index: number) {
 }
 
 /** Что получится, если отпустить сейчас: прямоугольник или линия с размером, дверь под курсором. */
-function Preview({ tool, drag, hover, work }: { tool: Tool; drag: { from: Point; to: Point } | null; hover: Point | null; work: PlanWork }) {
-  if (RECT_TOOLS.has(tool)) {
-    if (!drag) return null;
-    const rect = rectOf(drag.from, drag.to);
-    return (
-      <g className="plan-draw-preview" data-cut={tool === 'cut'}>
-        <rect x={rect.x} y={rect.z} width={rect.w} height={rect.h} />
-        <text x={rect.x + rect.w / 2} y={rect.z - 0.35}>
-          {meters(rect.w)} × {meters(rect.h)} м
-        </text>
-      </g>
-    );
-  }
-  const at = drag?.to ?? hover;
-  if (tool === 'door') {
-    const edge = at && nearestEdge(work, at);
-    const door = edge && (doorAt(work, edge) ?? doorSpot(work, edge));
-    if (!door) return null;
-    return <path d={linePath(door.alongX, door.line, door.at, DOOR_WIDTH)} className="plan-draw-ghost" data-cut={!!doorAt(work, edge)} />;
-  }
-  if (drag) {
-    const [a, b] = lineOf(drag.from, drag.to);
-    const length = Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
-    if (length > 0) {
+function Preview({ preview }: { preview: StrokePreview | null }) {
+  switch (preview?.kind) {
+    case 'rect': {
+      const { rect } = preview;
       return (
-        <g className="plan-draw-preview" data-cut={tool === 'erase'}>
-          <path d={`M${a.x} ${a.z}L${b.x} ${b.z}`} />
-          <text x={(a.x + b.x) / 2} y={(a.z + b.z) / 2 - 0.4}>
-            {meters(length)} м
+        <g className="plan-draw-preview" data-cut={preview.cut}>
+          <rect x={rect.x} y={rect.z} width={rect.w} height={rect.h} />
+          <text x={rect.x + rect.w / 2} y={rect.z - 0.35}>
+            {preview.label}
           </text>
         </g>
       );
     }
+    case 'line': {
+      const { a, b } = preview;
+      return (
+        <g className="plan-draw-preview" data-cut={preview.cut}>
+          <path d={`M${a.x} ${a.z}L${b.x} ${b.z}`} />
+          <text x={(a.x + b.x) / 2} y={(a.z + b.z) / 2 - 0.4}>
+            {preview.label}
+          </text>
+        </g>
+      );
+    }
+    case 'door':
+      return <path d={linePath(preview.door.alongX, preview.door.line, preview.door.at, DOOR_WIDTH)} className="plan-draw-ghost" data-cut={preview.cut} />;
+    case 'edge':
+      return <path d={linePath(preview.alongX, preview.line, preview.i, 1)} className="plan-draw-ghost" data-cut />;
+    case 'node':
+      return <circle cx={preview.x} cy={preview.z} r={0.18} className="plan-draw-node" />;
+    default:
+      return null;
   }
-  if (tool === 'erase' && at) {
-    const edge = nearestEdge(work, at);
-    if (!edge) return null;
-    const { alongX, line, i } = parseEdge(edge);
-    return <path d={linePath(alongX, line, i, 1)} className="plan-draw-ghost" data-cut />;
-  }
-  if (tool === 'wall' && at) return <circle cx={Math.round(at.u)} cy={Math.round(at.v)} r={0.18} className="plan-draw-node" />;
-  return null;
 }

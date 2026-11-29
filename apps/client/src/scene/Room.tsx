@@ -2,13 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BufferGeometry,
-  ExtrudeGeometry,
   Float32BufferAttribute,
   MathUtils,
-  Path,
-  Shape,
   ShapeGeometry,
-  Vector2,
   type Group,
   type MeshStandardMaterial,
 } from 'three';
@@ -22,7 +18,6 @@ import {
   DOOR_WIDTH,
   INNER_WALL,
   doorSegments,
-  floorOutlines,
   floorTest,
   houseOf,
   roomSurfaces,
@@ -34,6 +29,8 @@ import {
   type WallSegment,
 } from './roomPlan';
 import { isWallLowered } from './wallView';
+import { planShape, slabGeometry } from './planGeometry';
+import { DoorLeaves } from './DoorLeaves';
 import { liveLighting } from './DayLight';
 import { floorStyle, surfaceTexture, wallStyle, type SurfaceStyle } from './roomStyles';
 
@@ -60,22 +57,6 @@ function useTiled(style: SurfaceStyle, repeatX: number, repeatY: number) {
   }, [style, repeatX, repeatY]);
   useEffect(() => () => texture.dispose(), [texture]);
   return texture;
-}
-
-/** Контур комнаты, отодвинутый наружу на margin метров, — фигура для выдавливания: x — вправо, y — «от нас» (−z). */
-function planShape(plan: RoomPlan, margin: number, flip = 1) {
-  const { width, depth } = roomDimensions(plan.size);
-  const [outer, ...yards] = floorOutlines(plan, margin / CELL_SIZE).map((loop) =>
-    loop.map((p) => new Vector2(p.x * CELL_SIZE - width / 2, -flip * (p.z * CELL_SIZE - depth / 2))),
-  );
-  const shape = new Shape(outer);
-  shape.holes = yards.map((loop) => new Path(loop));
-  return shape;
-}
-
-/** Плита по контуру комнаты: верхняя грань на высоте top. */
-function slabGeometry(plan: RoomPlan, margin: number, thickness: number, top: number) {
-  return new ExtrudeGeometry(planShape(plan, margin), { depth: thickness, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, top - thickness, 0);
 }
 
 export function Room() {
@@ -141,7 +122,7 @@ export function Room() {
         <Wall key={`door:${segment.rotation}:${segment.row}:${segment.from}`} segment={segment} size={size} style={wallStyle(roomSurfaces(plan, segment.room).wall)} lintel />
       ))}
       {geometry.doors.map(({ door, side }) => (
-        <DoorCasing key={door.key} door={door} size={size} side={side} />
+        <DoorCasing key={door.key} door={door} size={size} side={side} leaves={plan.doorStyle !== 'arch'} />
       ))}
     </group>
   );
@@ -249,9 +230,10 @@ function Wall({ segment, size, style, lintel = false }: { segment: WallSegment; 
   );
 }
 
-/** Наличник вокруг проёма: две стойки и верх. Опускается вместе со стеной. */
-function DoorCasing({ door, size, side }: { door: Door; size: GridSize; side: WallSegment }) {
+/** Наличник вокруг проёма — две стойки и верх — и, если не открытый проём, двери. Опускается вместе со стеной. */
+function DoorCasing({ door, size, side, leaves }: { door: Door; size: GridSize; side: WallSegment; leaves: boolean }) {
   const ref = useRef<Group>(null);
+  const leafGroup = useRef<Group>(null);
   const { width, depth } = roomDimensions(size);
   const span = DOOR_WIDTH * CELL_SIZE;
   const along = door.at * CELL_SIZE + span / 2 - (door.alongX ? width : depth) / 2;
@@ -265,6 +247,7 @@ function DoorCasing({ door, size, side }: { door: Door; size: GridSize; side: Wa
     group.scale.y = MathUtils.damp(group.scale.y, target, 10, delta);
     const top = group.children[2];
     if (top) top.visible = group.scale.y > 0.5;
+    if (leafGroup.current) leafGroup.current.visible = group.scale.y > 0.5;
   });
 
   const bars: { size: [number, number, number]; at: [number, number, number] }[] = [
@@ -280,6 +263,17 @@ function DoorCasing({ door, size, side }: { door: Door; size: GridSize; side: Wa
           <meshStandardMaterial color={CASING.color} roughness={0.7} />
         </mesh>
       ))}
+      {leaves && (
+        <group ref={leafGroup}>
+          <DoorLeaves
+            x={door.alongX ? along : across}
+            z={door.alongX ? across : along}
+            alongX={door.alongX}
+            width={span - CASING.width * 2}
+            height={DOOR_HEIGHT - CASING.width}
+          />
+        </group>
+      )}
     </group>
   );
 }

@@ -25,7 +25,9 @@ export type ComponentDef =
   | { type: 'seat' }
   | { type: 'bed' }
   | { type: 'needs'; need: 'water' }
-  | { type: 'window' };
+  | { type: 'window' }
+  /** Вход с улицы. */
+  | { type: 'entrance' };
 
 /** Описание типа предмета в каталоге (статично, в коде). */
 export interface ObjectDef {
@@ -190,6 +192,8 @@ export interface RoomConfig {
   custom?: CustomPlan;
   /** Названия и отделка комнат по номерам. Чего нет — берётся по умолчанию; отделка комнаты 0 — floor и wall ниже. */
   rooms?: HouseRoom[];
+  /** Что в проёмах между комнатами: двери (по умолчанию) или ничего. */
+  doorStyle?: 'leaf' | 'arch';
   floor: string;
   wall: string;
 }

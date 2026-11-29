@@ -3,9 +3,12 @@ import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { BackSide, Color, Fog, type Mesh, type PerspectiveCamera, ShaderMaterial, SphereGeometry, type Group } from 'three';
 import { Chunk, DENSITY } from './Chunk';
 import { CHUNK_SIZE, FOG_FAR, FOG_NEAR, GRASS_RADIUS, GROUND_RADIUS, chunkOf } from './terrain';
-import { terrain } from './biomes';
+import { TERRAINS, terrain } from './biomes';
 import { BeachChunk } from './BeachChunk';
 import { Ocean } from './Ocean';
+import { HomeExterior } from './HomeExterior';
+import { atDoor } from './home';
+import { goHome, justCrossed } from '../interaction/walks';
 import { REBASE_DISTANCE, companion, origin, walker } from './fieldState';
 import { windUniforms } from './wind';
 import { liveLighting } from '../scene/DayLight';
@@ -91,6 +94,7 @@ export function FieldScene() {
             <Chunk key={chunk.key} cx={chunk.cx} cz={chunk.cz} grass={chunk.grass} density={density} onGroundClick={onGroundClick} />
           ),
         )}
+        <HomeExterior key={biome} spot={TERRAINS[biome].home} heightAt={TERRAINS[biome].heightAt} />
         {together && (
           <Suspense fallback={null}>
             <Companion />
@@ -264,6 +268,14 @@ function WalkerRig() {
         moved = true;
       }
       if (!moved) walker.target = null;
+      // Подошли к двери своего дома и идёте в неё — домой.
+      const { home } = terrain();
+      const { aside, ahead } = atDoor(home, walker.x, walker.z);
+      const inward = -(dx * home.out.x + dz * home.out.z);
+      if (aside < 0.6 && ahead > 0 && ahead < 0.85 && inward > Math.hypot(dx, dz) * 0.5 && !justCrossed() && !useUiStore.getState().fading) {
+        walker.target = null;
+        goHome(true);
+      }
     }
     walker.moving = moved;
     // Лёгкое покачивание головы при ходьбе.

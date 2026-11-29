@@ -78,9 +78,9 @@ export function wallSpotAt(
   return pool[0]?.spot ?? { pos: { x: 0, z: 0 }, rotation: 0 };
 }
 
-/** Окно — только во внешней стене: за стеной между комнатами неба нет. */
+/** Окно и входная дверь — только во внешней стене: за стеной между комнатами улицы нет. */
 export function needsOuterWall(defId: string) {
-  return !!CATALOG[defId]?.components.some((c) => c.type === 'window');
+  return !!CATALOG[defId]?.components.some((c) => c.type === 'window' || c.type === 'entrance');
 }
 
 export function footprintOf(defId: string, rotation: Rotation): GridSize {

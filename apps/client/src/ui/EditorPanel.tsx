@@ -6,8 +6,9 @@ import { useWorldStore } from '../store/worldStore';
 import { Notice } from './Notice';
 import { RoomPlanEditor } from './RoomPlanEditor';
 import { PlanDraw } from './PlanDraw';
+import { BuildBar } from './BuildBar';
 import { useUiStore } from '../store/uiStore';
-import { roomCount, roomName, roomSurfaces } from '../scene/roomPlan';
+import { houseOf, roomCount, roomName, roomSurfaces } from '../scene/roomPlan';
 import { FLOOR_STYLES, WALL_STYLES, floorStyle, surfacePreview, wallStyle, type SurfaceStyle } from '../scene/roomStyles';
 
 const NARROW = '(max-width: 767px)';
@@ -24,6 +25,7 @@ export function EditorPanel() {
   const selectedId = useEditorStore((s) => s.selectedId);
   const notice = useEditorStore((s) => s.notice);
   const drawing = useEditorStore((s) => s.drawing);
+  const buildTool = useEditorStore((s) => s.buildTool);
   const { startPlacing, rotate, removeSelected, cancel } = useEditorStore.getState();
   const selected = useWorldStore((s) => s.world.objects.find((o) => o.id === selectedId) ?? null);
   const resetRoom = useWorldStore((s) => s.resetRoom);
@@ -35,8 +37,8 @@ export function EditorPanel() {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const editor = useEditorStore.getState();
-      // На чертеже свои клавиши.
-      if (editor.drawing) return;
+      // На чертеже и при стройке свои клавиши.
+      if (editor.drawing || editor.buildTool) return;
       if (e.code === 'KeyR') editor.rotate();
       else if (e.code === 'Delete' || e.code === 'Backspace') editor.removeSelected();
       else if (e.code === 'Escape') editor.cancel();
@@ -65,7 +67,8 @@ export function EditorPanel() {
 
   return (
     <>
-      <aside className="panel" data-collapsed={collapsed} aria-label="Расстановка">
+      {/* При стройке панель не нужна — только инструменты внизу. */}
+      <aside className="panel" data-collapsed={collapsed} aria-label="Расстановка" hidden={buildTool !== null}>
         <button
           type="button"
           className="panel-toggle"
@@ -154,6 +157,7 @@ export function EditorPanel() {
         </div>
       )}
 
+      {buildTool && <BuildBar tool={buildTool} />}
       {drawing ? <PlanDraw /> : <Notice notice={notice} />}
     </>
   );
@@ -163,6 +167,8 @@ export function EditorPanel() {
 function RoomStylePickers() {
   const room = useWorldStore((s) => s.world.room);
   const setRoomInfo = useWorldStore((s) => s.setRoomInfo);
+  const setDoorStyle = useWorldStore((s) => s.setDoorStyle);
+  const hasDoors = houseOf(room).doors.length > 0;
   const focus = useUiStore((s) => s.focusRoom);
   const count = roomCount(room);
   // Выбрана комната в переключателе — отделываем её; весь дом — первую.
@@ -193,6 +199,19 @@ function RoomStylePickers() {
       )}
       <StylePicker label="Пол" styles={FLOOR_STYLES} current={floorStyle(surfaces.floor)} onPick={(id) => setRoomInfo(index, { floor: id })} />
       <StylePicker label="Стены" styles={WALL_STYLES} current={wallStyle(surfaces.wall)} onPick={(id) => setRoomInfo(index, { wall: id })} />
+      {hasDoors && (
+        <>
+          <span className="style-picker-label">Между комнатами</span>
+          <div className="chip-row plan-kinds" role="group" aria-label="Что в проёмах между комнатами">
+            <button type="button" className="chip chip-small" aria-pressed={room.doorStyle !== 'arch'} onClick={() => setDoorStyle('leaf')}>
+              Двери
+            </button>
+            <button type="button" className="chip chip-small" aria-pressed={room.doorStyle === 'arch'} onClick={() => setDoorStyle('arch')}>
+              Открытые проёмы
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }

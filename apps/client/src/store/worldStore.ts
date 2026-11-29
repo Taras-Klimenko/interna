@@ -107,6 +107,8 @@ interface WorldStore {
   setRoomPlan: (plan: RoomPlan, objects: PlacedObject[], extra?: RoomPlanExtra) => void;
   /** Пол, обои (id варианта из scene/roomStyles) и название комнаты с этим номером. */
   setRoomInfo: (index: number, patch: HouseRoom) => void;
+  /** Двери в проёмах или открытые проёмы. */
+  setDoorStyle: (style: 'leaf' | 'arch') => void;
   setLight: (id: string, on: boolean) => void;
   water: (id: string) => void;
   /** Прошло столько часов — растения подсохли (полностью — примерно за три дня). */
@@ -206,6 +208,10 @@ export const useWorldStore = create<WorldStore>()(
           settleCharacter(s.world);
           // Комната стоит центром в начале координат: с новым размером сдвигаются все клетки, и персонаж тоже.
           s.teleportSeq += 1;
+        }),
+      setDoorStyle: (style) =>
+        set((s) => {
+          s.world.room.doorStyle = style;
         }),
       setRoomInfo: (index, { name, floor, wall }) =>
         set((s) => {

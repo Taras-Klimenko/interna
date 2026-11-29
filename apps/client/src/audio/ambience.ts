@@ -119,6 +119,17 @@ export function playSwitch() {
   burst({ freq: 2400, type: 'bandpass', q: 2, duration: 0.03, gain: 0.35, delay: 0.06 });
 }
 
+/** Дверь: открывается — щелчок ручки и тихий скрип, закрывается — мягкий стук. */
+export function playDoor(opening: boolean) {
+  if (opening) {
+    burst({ freq: 2100, type: 'bandpass', q: 3, duration: 0.03, gain: 0.22 });
+    burst({ freq: 620 + Math.random() * 160, type: 'bandpass', q: 7, duration: 0.45, gain: 0.12, attack: 0.12, delay: 0.05 });
+  } else {
+    burst({ freq: 220, q: 0.9, duration: 0.16, gain: 0.4, delay: 0.35 });
+    burst({ freq: 1800, type: 'bandpass', q: 3, duration: 0.025, gain: 0.16, delay: 0.37 });
+  }
+}
+
 /** Полив: струйка воды около секунды. */
 export function playPour() {
   burst({ freq: 1400, type: 'bandpass', q: 1.5, duration: 1.3, gain: 0.25, attack: 0.15 });

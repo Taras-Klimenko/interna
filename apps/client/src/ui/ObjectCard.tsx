@@ -7,6 +7,9 @@ import { useInteractionStore } from '../store/interactionStore';
 import { useWorldStore } from '../store/worldStore';
 import { Notice } from './Notice';
 import { useReaderStore } from '../store/readerStore';
+import { goForWalk } from '../interaction/walks';
+import { BIOME_LABELS } from '../field/biomes';
+import { HOME_BIOMES } from '../field/home';
 import { pause, step, unlockAudio, useMusicStore } from '../audio/player';
 
 /** Карточка выбранного предмета: что с ним сейчас и что с ним можно сделать. */
@@ -109,6 +112,12 @@ export function ObjectCard() {
               {object.state.display?.photo ? 'Фото' : 'Выбрать фото'}
             </button>
           )}
+          {has(def, 'entrance') &&
+            HOME_BIOMES.map((biome) => (
+              <button key={biome} type="button" onClick={() => goForWalk(biome)}>
+                {BIOME_LABELS[biome].icon} {BIOME_LABELS[biome].label}
+              </button>
+            ))}
           <button type="button" onClick={() => select(null)} title="Esc" aria-label="Закрыть">
             ✕
           </button>
@@ -140,6 +149,7 @@ function statusOf(object: PlacedObject, def: ObjectDef): string {
     const caption = photo?.caption && (photo.caption.length > 40 ? `${photo.caption.slice(0, 39)}…` : photo.caption);
     parts.push(!photo ? 'пустая' : caption ? `«${caption}»` : 'фото на стене');
   }
+  if (has(def, 'entrance')) parts.push('куда пойдём?');
   const capacity = bookCapacity(def);
   if (capacity !== null) {
     const count = object.state.container?.length ?? 0;

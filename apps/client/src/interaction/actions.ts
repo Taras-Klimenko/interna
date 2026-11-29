@@ -8,12 +8,13 @@ import { useCharacterStore } from '../store/characterStore';
 import { useInteractionStore } from '../store/interactionStore';
 import { pause, playTrack, resume, useMusicStore } from '../audio/player';
 import { playerCanReach } from '../scene/player';
+import { leaveThroughDoor } from './walks';
 
 /**
  * Что персонаж умеет делать с предметами. Их же (через сервер) выбирает модель в разговоре:
  * см. apps/server/src/chat/tools.ts.
  */
-export type ActionId = 'lightOn' | 'lightOff' | 'water' | 'musicOn' | 'musicOff' | 'visit' | 'takeBook';
+export type ActionId = 'lightOn' | 'lightOff' | 'water' | 'musicOn' | 'musicOff' | 'visit' | 'takeBook' | 'leave';
 
 interface ActionDef {
   /** Анимация у предмета. Эффект применяется, когда она доиграет; null — без анимации, сразу. */
@@ -67,6 +68,12 @@ export const ACTIONS: Record<ActionId, ActionDef> = {
     doing: 'рядом',
     apply: () => undefined,
   },
+  leave: {
+    clip: null,
+    going: 'идёт к двери',
+    doing: 'выходит',
+    apply: () => leaveThroughDoor(),
+  },
   takeBook: {
     clip: 'PickUp_Table',
     going: 'идёт за книгой',
@@ -91,6 +98,7 @@ export function hasInteractions(def: ObjectDef) {
       c.type === 'needs' ||
       c.type === 'media' ||
       c.type === 'display' ||
+      c.type === 'entrance' ||
       (c.type === 'container' && c.accepts === 'book'),
   );
 }
@@ -230,7 +238,7 @@ function startAction({ objectId, action, arg, room }: PlannedAction, byCharacter
   const plan = planApproach(object, world.room.size, blocked, world.character.pos);
   if (!plan) {
     ACTIONS[action].apply(objectId, arg);
-    if (action !== 'visit') useInteractionStore.getState().notify('Персонажу не подойти — сделано без него');
+    if (action !== 'visit' && action !== 'leave') useInteractionStore.getState().notify('Персонажу не подойти — сделано без него');
     return runNext();
   }
   const face = footprintCenter(object.pos, rotatedFootprint(def.footprint, object.rotation), world.room.size);

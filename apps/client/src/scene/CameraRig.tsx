@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
 import { CameraControls, CameraControlsImpl } from '@react-three/drei';
@@ -43,6 +43,8 @@ export function CameraRig() {
   const ref = useRef<CameraControlsImpl>(null);
   const rotateRequest = useUiStore((s) => s.rotateRequest);
   const rotateLocked = useEditorStore((s) => s.draft !== null || s.grab !== null);
+  const building = useEditorStore((s) => s.buildTool !== null);
+  const houseMoved = useUiStore((s) => s.houseMoved);
   const aspect = useThree((s) => s.size.width / Math.max(1, s.size.height));
   const plan = useWorldStore((s) => s.world.room);
   const focusRoom = useUiStore((s) => s.focusRoom);
@@ -76,6 +78,17 @@ export function CameraRig() {
     void ref.current?.moveTo(center.x, TARGET_HEIGHT, center.z, true);
   }, [center.x, center.z]);
 
+  // Дом вырос и сдвинулся — камера в тот же миг сдвигается с ним, а потом плавно едет к новой середине.
+  const lastMove = useRef(houseMoved.seq);
+  useLayoutEffect(() => {
+    const controls = ref.current;
+    if (!controls || houseMoved.seq === lastMove.current) return;
+    lastMove.current = houseMoved.seq;
+    controls.getTarget(target, false);
+    void controls.moveTo(target.x + houseMoved.x, TARGET_HEIGHT, target.z + houseMoved.z, false);
+    void controls.moveTo(center.x, TARGET_HEIGHT, center.z, true);
+  }, [houseMoved, center.x, center.z]);
+
   // Какие стены загораживают комнату, решается по направлению от этой точки к камере.
   useFrame(() => {
     ref.current?.getTarget(target);
@@ -108,8 +121,9 @@ export function CameraRig() {
       maxPolarAngle={1.2}
       smoothTime={0.3}
       draggingSmoothTime={0.12}
-      mouseButtons={{ left: rotateLocked ? ACTION.NONE : ACTION.ROTATE, middle: ACTION.DOLLY, right: ACTION.NONE, wheel: ACTION.DOLLY }}
-      touches={{ one: rotateLocked ? ACTION.NONE : ACTION.TOUCH_ROTATE, two: ACTION.TOUCH_DOLLY, three: ACTION.NONE }}
+      // При стройке левая кнопка и один палец рисуют, а камеру вращают правой кнопкой и двумя пальцами.
+      mouseButtons={{ left: rotateLocked || building ? ACTION.NONE : ACTION.ROTATE, middle: ACTION.DOLLY, right: building ? ACTION.ROTATE : ACTION.NONE, wheel: ACTION.DOLLY }}
+      touches={{ one: rotateLocked || building ? ACTION.NONE : ACTION.TOUCH_ROTATE, two: building ? ACTION.TOUCH_DOLLY_ROTATE : ACTION.TOUCH_DOLLY, three: ACTION.NONE }}
     />
   );
 }
