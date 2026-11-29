@@ -5,6 +5,7 @@ import { useEditorStore } from '../store/editorStore';
 import { useWorldStore } from '../store/worldStore';
 import { Notice } from './Notice';
 import { RoomPlanEditor } from './RoomPlanEditor';
+import { PlanDraw } from './PlanDraw';
 import { useUiStore } from '../store/uiStore';
 import { roomCount, roomName, roomSurfaces } from '../scene/roomPlan';
 import { FLOOR_STYLES, WALL_STYLES, floorStyle, surfacePreview, wallStyle, type SurfaceStyle } from '../scene/roomStyles';
@@ -22,6 +23,7 @@ export function EditorPanel() {
   const draft = useEditorStore((s) => s.draft);
   const selectedId = useEditorStore((s) => s.selectedId);
   const notice = useEditorStore((s) => s.notice);
+  const drawing = useEditorStore((s) => s.drawing);
   const { startPlacing, rotate, removeSelected, cancel } = useEditorStore.getState();
   const selected = useWorldStore((s) => s.world.objects.find((o) => o.id === selectedId) ?? null);
   const resetRoom = useWorldStore((s) => s.resetRoom);
@@ -33,6 +35,8 @@ export function EditorPanel() {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const editor = useEditorStore.getState();
+      // На чертеже свои клавиши.
+      if (editor.drawing) return;
       if (e.code === 'KeyR') editor.rotate();
       else if (e.code === 'Delete' || e.code === 'Backspace') editor.removeSelected();
       else if (e.code === 'Escape') editor.cancel();
@@ -150,7 +154,7 @@ export function EditorPanel() {
         </div>
       )}
 
-      <Notice notice={notice} />
+      {drawing ? <PlanDraw /> : <Notice notice={notice} />}
     </>
   );
 }

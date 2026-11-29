@@ -5,6 +5,7 @@ import {
   ExtrudeGeometry,
   Float32BufferAttribute,
   MathUtils,
+  Path,
   Shape,
   ShapeGeometry,
   Vector2,
@@ -21,7 +22,7 @@ import {
   DOOR_WIDTH,
   INNER_WALL,
   doorSegments,
-  floorOutline,
+  floorOutlines,
   floorTest,
   houseOf,
   roomSurfaces,
@@ -64,8 +65,12 @@ function useTiled(style: SurfaceStyle, repeatX: number, repeatY: number) {
 /** Контур комнаты, отодвинутый наружу на margin метров, — фигура для выдавливания: x — вправо, y — «от нас» (−z). */
 function planShape(plan: RoomPlan, margin: number, flip = 1) {
   const { width, depth } = roomDimensions(plan.size);
-  const points = floorOutline(plan, margin / CELL_SIZE).map((p) => new Vector2(p.x * CELL_SIZE - width / 2, -flip * (p.z * CELL_SIZE - depth / 2)));
-  return new Shape(points);
+  const [outer, ...yards] = floorOutlines(plan, margin / CELL_SIZE).map((loop) =>
+    loop.map((p) => new Vector2(p.x * CELL_SIZE - width / 2, -flip * (p.z * CELL_SIZE - depth / 2))),
+  );
+  const shape = new Shape(outer);
+  shape.holes = yards.map((loop) => new Path(loop));
+  return shape;
 }
 
 /** Плита по контуру комнаты: верхняя грань на высоте top. */
@@ -75,8 +80,8 @@ function slabGeometry(plan: RoomPlan, margin: number, thickness: number, top: nu
 
 export function Room() {
   const plan = useWorldStore((s) => s.world.room);
-  const { size, shape, layout } = plan;
-  const floor = floorStyle(plan.floor);
+  const { size, shape, layout, custom } = plan;
+  const floor = floorStyle(roomSurfaces(plan, 0).floor);
   // В режиме расстановки сетка видна всегда.
   const gridToggled = useUiStore((s) => s.showGrid);
   const editing = useEditorStore((s) => s.active);
@@ -86,7 +91,7 @@ export function Room() {
   const floorMap = useTiled(floor, 1 / floor.tile, 1 / floor.tile);
 
   const geometry = useMemo(() => {
-    const outline: RoomPlan = { size, shape, layout };
+    const outline: RoomPlan = { size, shape, layout, custom };
     const house = houseOf(outline);
     const openings = doorSegments(outline);
     return {
@@ -100,7 +105,7 @@ export function Room() {
       ceiling: new ShapeGeometry(planShape(outline, WALL_THICKNESS, -1)).rotateX(Math.PI / 2),
       walls: wallSegments(outline),
     };
-  }, [size, shape, layout]);
+  }, [size, shape, layout, custom]);
   useEffect(
     () => () => {
       geometry.base.dispose();
@@ -124,7 +129,7 @@ export function Room() {
         <RoomFloor key={i + 1} plan={geometry.outline} index={i + 1} style={floorStyle(roomSurfaces(plan, i + 1).floor)} />
       ))}
 
-      {showGrid && <FloorGrid size={size} shape={shape} />}
+      {showGrid && <FloorGrid plan={geometry.outline} />}
 
       {/* Потолок нужен только изнутри: в диораме комната открыта сверху. */}
       {firstPerson && <Ceiling geometry={geometry.ceiling} />}
@@ -143,9 +148,10 @@ export function Room() {
 }
 
 /** Сетка по клеткам пола; каждая пятая линия заметнее. */
-function FloorGrid({ size, shape }: RoomPlan) {
+function FloorGrid({ plan }: { plan: RoomPlan }) {
   const geometries = useMemo(() => {
-    const isFloor = floorTest({ size, shape });
+    const { size } = plan;
+    const isFloor = floorTest(plan);
     const { width, depth } = roomDimensions(size);
     const thin: number[] = [];
     const bold: number[] = [];
@@ -159,7 +165,7 @@ function FloorGrid({ size, shape }: RoomPlan) {
       }
     }
     return [thin, bold].map((points) => new BufferGeometry().setAttribute('position', new Float32BufferAttribute(points, 3)));
-  }, [size, shape]);
+  }, [plan]);
   useEffect(() => () => geometries.forEach((item) => item.dispose()), [geometries]);
   return (
     <>

@@ -122,22 +122,23 @@ export function planApproach(
 
   // Модель при повороте 0 смотрит в +z; поворот идёт по часовой стрелке (если смотреть сверху).
   const front = { 0: '+z', 90: '-x', 180: '-z', 270: '+x' }[object.rotation];
-  const candidates: { cell: GridPos; side: string }[] = [];
+  /** cell — где встать, next — клетка предмета рядом с ней. */
+  const candidates: { cell: GridPos; next: GridPos; side: string }[] = [];
   for (let dx = 0; dx < fp.w; dx++) {
-    candidates.push({ cell: { x: x + dx, z: z - 1 }, side: '-z' });
-    candidates.push({ cell: { x: x + dx, z: z + fp.h }, side: '+z' });
+    candidates.push({ cell: { x: x + dx, z: z - 1 }, next: { x: x + dx, z }, side: '-z' });
+    candidates.push({ cell: { x: x + dx, z: z + fp.h }, next: { x: x + dx, z: z + fp.h - 1 }, side: '+z' });
   }
   for (let dz = 0; dz < fp.h; dz++) {
-    candidates.push({ cell: { x: x - 1, z: z + dz }, side: '-x' });
-    candidates.push({ cell: { x: x + fp.w, z: z + dz }, side: '+x' });
+    candidates.push({ cell: { x: x - 1, z: z + dz }, next: { x, z: z + dz }, side: '-x' });
+    candidates.push({ cell: { x: x + fp.w, z: z + dz }, next: { x: x + fp.w - 1, z: z + dz }, side: '+x' });
   }
 
   let best: { cells: GridPos[]; target: GridPos; score: number } | null = null;
-  for (const { cell, side } of candidates) {
+  for (const { cell, next, side } of candidates) {
     if (cell.x < 0 || cell.z < 0 || cell.x >= roomSize.w || cell.z >= roomSize.h) continue;
     if (!isWalkable(blocked, cell)) continue;
     // Клетка за стеной — не «рядом с предметом».
-    if (blocked.house.roomAt(cell.x, cell.z) !== blocked.house.roomAt(x, z)) continue;
+    if (blocked.house.roomAt(cell.x, cell.z) !== blocked.house.roomAt(x, z) || blocked.house.wallBetween(cell.x, cell.z, next.x, next.z)) continue;
     const cells = findPath(blocked, start, cell);
     if (!cells) continue;
     const score = pathLength(start, cells) + (side === front ? 0 : SIDE_PENALTY);

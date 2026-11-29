@@ -1,10 +1,11 @@
 import { create } from 'zustand';
-import type { GridPos, PlacedObject, Rotation } from '@interna/shared';
-import { useWorldStore } from './worldStore';
+import type { GridPos, PlacedObject, RoomConfig, Rotation } from '@interna/shared';
+import { useWorldStore, type RoomPlanExtra } from './worldStore';
 import { useCharacterStore } from './characterStore';
 import { useUiStore } from './uiStore';
-import { reshapeObjects } from '../editor/reshape';
-import { houseOf, planValid, type RoomPlan } from '../scene/roomPlan';
+import { furnitureCells, reshapeObjects } from '../editor/reshape';
+import { finishPlan, startWork, type PlanWork } from '../editor/customPlan';
+import { houseOf, planValid, roomSurfaces, type RoomPlan } from '../scene/roomPlan';
 import { canPlace, clampToRoom, findFreeSpot, findFreeWallSpot, footprintOf, isWallMounted, nextRotation } from '../editor/placement';
 
 /**
@@ -47,8 +48,16 @@ interface EditorStore {
   removeSelected: () => void;
   /** Новый размер или форма комнаты: вещи переставляются сами. false — чему-то не хватило места, всё осталось как было. */
   reshape: (plan: RoomPlan) => boolean;
-  /** Перестройки за этот заход в режим расстановки: план и вещи до шага и вещи сразу после него. */
-  reshapeHistory: { plan: RoomPlan; objects: PlacedObject[]; after: PlacedObject[] }[];
+  /** Открыт чертёж — рисование плана. */
+  drawing: boolean;
+  setDrawing: (drawing: boolean) => void;
+  /**
+   * Правка нарисованного плана (editor/customPlan). Возвращает сдвиг клеток (дом вырос влево или назад) или null —
+   * так нельзя, всё осталось как было. autoDoors: false — не ставить двери самим (убирают дверь).
+   */
+  drawPlan: (change: (work: PlanWork) => void, autoDoors?: boolean) => GridPos | null;
+  /** Перестройки за этот заход в режим расстановки: комната, вещи и место персонажа до шага и вещи сразу после него. */
+  reshapeHistory: { room: RoomConfig; objects: PlacedObject[]; character: GridPos; after: PlacedObject[] }[];
   undoReshape: () => void;
 }
 
@@ -79,6 +88,26 @@ function withValidity(draft: Omit<Draft, 'valid'>): Draft {
 export const useEditorStore = create<EditorStore>()((set, get) => {
   const notify = (text: string) => set((s) => ({ notice: { text, seq: (s.notice?.seq ?? 0) + 1 } }));
 
+  /** Применить новый план: вещи переставляются сами. shift — на сколько сдвинулись клетки дома. */
+  function applyPlan(plan: RoomPlan, extra: RoomPlanExtra, shift: GridPos = { x: 0, z: 0 }) {
+    const { world, setRoomPlan } = useWorldStore.getState();
+    const moved = shift.x || shift.z;
+    const move = (pos: GridPos) => ({ x: pos.x + shift.x, z: pos.z + shift.z });
+    const objects = moved ? world.objects.map((object) => ({ ...object, pos: move(object.pos) })) : world.objects;
+    const result = reshapeObjects(world.room, plan, objects);
+    if (!result.ok) {
+      notify(`Не хватает места: ${result.name}. Уберите что-нибудь и попробуйте снова`);
+      return false;
+    }
+    set({ draft: null, grab: null });
+    // Без перестановок массив всё равно новый: по нему видно, что после этого шага ничего не двигали.
+    setRoomPlan(plan, [...result.objects], { ...extra, ...(moved ? { character: move(world.character.pos) } : {}) });
+    const after = useWorldStore.getState().world.objects;
+    set((s) => ({ reshapeHistory: [...s.reshapeHistory, { room: world.room, objects: world.objects, character: world.character.pos, after }] }));
+    if (result.moved > 0) notify(result.moved === 1 ? 'Одной вещи пришлось подвинуться' : `Подвинулось вещей: ${result.moved}`);
+    return true;
+  }
+
   return {
     active: false,
     selectedId: null,
@@ -87,8 +116,10 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     notice: null,
     notify,
     reshapeHistory: [],
+    drawing: false,
+    setDrawing: (drawing) => set({ drawing, draft: null, grab: null, selectedId: null }),
 
-    setActive: (active) => set({ active, draft: null, grab: null, selectedId: null, notice: null, reshapeHistory: [] }),
+    setActive: (active) => set({ active, drawing: false, draft: null, grab: null, selectedId: null, notice: null, reshapeHistory: [] }),
 
     select: (id) => set({ selectedId: id }),
     setGrab: (grab) => set({ grab }),
@@ -209,30 +240,36 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     },
 
     reshape: (plan) => {
-      const { world, setRoomPlan } = useWorldStore.getState();
-      const { size, shape, layout } = world.room;
+      const { room } = useWorldStore.getState().world;
       if (!planValid(plan)) {
         notify('Так комнаты не поместятся или останутся без прохода');
         return false;
       }
-      const result = reshapeObjects(world.room, plan, world.objects);
+      // От нарисованного плана — к готовому: отделка первой комнаты снова «общая».
+      return applyPlan(plan, room.custom && !plan.custom ? roomSurfaces(room, 0) : {});
+    },
+
+    drawPlan: (change, autoDoors = true) => {
+      const { world } = useWorldStore.getState();
+      const work = startWork(world.room);
+      change(work);
+      const result = finishPlan(work, world.room, furnitureCells(world.objects), autoDoors);
       if (!result.ok) {
-        notify(`Не хватает места: ${result.name}. Уберите что-нибудь и попробуйте снова`);
-        return false;
+        notify(result.error);
+        return null;
       }
-      set({ draft: null, grab: null });
-      setRoomPlan(plan, result.objects);
-      const after = useWorldStore.getState().world.objects;
-      set((s) => ({ reshapeHistory: [...s.reshapeHistory, { plan: { size, shape, layout }, objects: world.objects, after }] }));
-      if (result.moved > 0) notify(result.moved === 1 ? 'Одной вещи пришлось подвинуться' : `Подвинулось вещей: ${result.moved}`);
-      return true;
+      return applyPlan(result.plan, { rooms: result.rooms }, result.shift) ? result.shift : null;
     },
 
     undoReshape: () => {
       const last = get().reshapeHistory.at(-1);
-      if (!last || last.after !== useWorldStore.getState().world.objects) return;
+      const { world, setRoomPlan } = useWorldStore.getState();
+      if (!last || last.after !== world.objects) return;
       set((s) => ({ draft: null, grab: null, reshapeHistory: s.reshapeHistory.slice(0, -1) }));
-      useWorldStore.getState().setRoomPlan(last.plan, last.objects);
+      const { size, shape, layout, custom, rooms, floor, wall } = last.room;
+      // Номера комнат у нарисованного плана меняются вместе с ним — названия и отделку возвращаем тоже.
+      const names = custom || world.room.custom ? { rooms, floor, wall } : {};
+      setRoomPlan({ size, shape, layout, custom }, last.objects, { ...names, character: last.character });
     },
 
     removeSelected: () => {

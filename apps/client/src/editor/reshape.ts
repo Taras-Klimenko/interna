@@ -18,7 +18,8 @@ export function reshapeObjects(before: RoomPlan, after: RoomPlan, objects: Place
     canPlace({ defId: object.defId, pos, rotation, ignoreId: object.id }, after, placed, []);
 
   // Комнат стало больше или меньше — внешние стены «переезжают» к новым комнатам, вещи за ними не едут.
-  const growsOneRoom = houseOf(before).rooms.length === houseOf(after).rooms.length;
+  // А нарисованный план меняют как угодно: вещи остаются там, где стояли.
+  const growsOneRoom = !after.custom && !before.custom && houseOf(before).rooms.length === houseOf(after).rooms.length;
 
   /** Куда вещь хочет: на своё место или вслед за своей стеной. */
   const wish = (object: PlacedObject): GridPos => {
@@ -91,9 +92,8 @@ export function reshapeObjects(before: RoomPlan, after: RoomPlan, objects: Place
   return { ok: true, objects: result, moved: homeless.length };
 }
 
-/** Сдвинуть двери нового плана туда, где они никого не побеспокоят: ближе к середине стены, но не напротив мебели. */
-export function dodgeFurniture(plan: RoomPlan, objects: PlacedObject[]): RoomPlan {
-  if (!plan.layout) return plan;
+/** Клетки под мебелью (ковры и настенное не в счёт): «x:z». */
+export function furnitureCells(objects: PlacedObject[]) {
   const taken = new Set<string>();
   for (const object of objects) {
     const def = CATALOG[object.defId];
@@ -101,6 +101,13 @@ export function dodgeFurniture(plan: RoomPlan, objects: PlacedObject[]): RoomPla
     const fp = footprintOf(object.defId, object.rotation);
     for (let dz = 0; dz < fp.h; dz++) for (let dx = 0; dx < fp.w; dx++) taken.add(`${object.pos.x + dx}:${object.pos.z + dz}`);
   }
+  return taken;
+}
+
+/** Сдвинуть двери нового плана туда, где они никого не побеспокоят: ближе к середине стены, но не напротив мебели. */
+export function dodgeFurniture(plan: RoomPlan, objects: PlacedObject[]): RoomPlan {
+  if (!plan.layout) return plan;
+  const taken = furnitureCells(objects);
   const doors: Record<string, number> = {};
   for (const door of houseOf(plan).doors) {
     const free = (at: number) => {

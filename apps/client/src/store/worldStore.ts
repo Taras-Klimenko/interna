@@ -42,6 +42,8 @@ function applyPlan(room: RoomConfig, plan: RoomPlan) {
   else delete room.shape;
   if (plan.layout) room.layout = copyOf(plan.layout);
   else delete room.layout;
+  if (plan.custom) room.custom = copyOf(plan.custom);
+  else delete room.custom;
 }
 
 /** Копия обычных данных: план может прийти замороженным (из истории) или черновиком immer. */
@@ -74,6 +76,14 @@ export function newId() {
     : `o-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Что ещё меняется вместе с планом: названия и отделка комнат, место персонажа. */
+export interface RoomPlanExtra {
+  rooms?: HouseRoom[];
+  floor?: string;
+  wall?: string;
+  character?: GridPos;
+}
+
 interface WorldStore {
   world: World;
   /** Растёт, когда персонажа нужно мгновенно переставить (например, после сброса комнаты). */
@@ -94,7 +104,7 @@ interface WorldStore {
   /** Заменить мир целиком: пришёл с сервера (вход с другого устройства, правки с телефона). */
   replaceWorld: (world: World) => void;
   /** Новый план комнаты и вещи, уже переставленные под него (editor/reshape). */
-  setRoomPlan: (plan: RoomPlan, objects: PlacedObject[]) => void;
+  setRoomPlan: (plan: RoomPlan, objects: PlacedObject[], extra?: RoomPlanExtra) => void;
   /** Пол, обои (id варианта из scene/roomStyles) и название комнаты с этим номером. */
   setRoomInfo: (index: number, patch: HouseRoom) => void;
   setLight: (id: string, on: boolean) => void;
@@ -182,9 +192,16 @@ export const useWorldStore = create<WorldStore>()(
         set((s) => {
           s.world.onboarded = true;
         }),
-      setRoomPlan: (plan, objects) =>
+      setRoomPlan: (plan, objects, extra = {}) =>
         set((s) => {
           applyPlan(s.world.room, plan);
+          if ('rooms' in extra) {
+            if (extra.rooms) s.world.room.rooms = copyOf(extra.rooms);
+            else delete s.world.room.rooms;
+          }
+          if (extra.floor) s.world.room.floor = extra.floor;
+          if (extra.wall) s.world.room.wall = extra.wall;
+          if (extra.character) s.world.character.pos = { ...extra.character };
           s.world.objects = objects;
           settleCharacter(s.world);
           // Комната стоит центром в начале координат: с новым размером сдвигаются все клетки, и персонаж тоже.
@@ -194,17 +211,18 @@ export const useWorldStore = create<WorldStore>()(
         set((s) => {
           const { room } = s.world;
           // Отделка первой комнаты — это отделка «всей комнаты» из тех времён, когда она была одна.
-          if (index === 0) {
+          const shared = index === 0 && !room.custom;
+          if (shared) {
             if (floor) room.floor = floor;
             if (wall) room.wall = wall;
+            if (name === undefined) return;
           }
-          if (index === 0 && name === undefined) return;
           room.rooms ??= [];
           while (room.rooms.length <= index) room.rooms.push({});
           const own = room.rooms[index]!;
           if (name !== undefined) own.name = name.slice(0, 30);
-          if (index > 0 && floor) own.floor = floor;
-          if (index > 0 && wall) own.wall = wall;
+          if (!shared && floor) own.floor = floor;
+          if (!shared && wall) own.wall = wall;
         }),
       replaceWorld: (world) =>
         set((s) => {

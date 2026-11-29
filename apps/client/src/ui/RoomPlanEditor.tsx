@@ -18,7 +18,7 @@ import {
   cutLimits,
   defaultShape,
   floorCells,
-  floorOutline,
+  floorOutlines,
   houseOf,
   planValid,
   roomCount,
@@ -42,7 +42,7 @@ export function RoomPlanEditor() {
   const objects = useWorldStore((s) => s.world.objects);
   const history = useEditorStore((s) => s.reshapeHistory);
   const { reshape, undoReshape } = useEditorStore.getState();
-  const { size, shape, layout } = room;
+  const { size, shape, layout, custom } = room;
   const kind: Kind = shape?.kind ?? 'rect';
   // Отменять можно, пока после перестройки ничего не двигали: иначе вещи вернулись бы не туда, где их оставили.
   const canUndo = history.length > 0 && history.at(-1)!.after === objects;
@@ -57,7 +57,7 @@ export function RoomPlanEditor() {
     if (!next) return reshape({ size, shape });
     // Комнаты уже есть — новые стены в том же доме; первая планировка — пристройка к нынешней комнате.
     const axes = splitAxes(next);
-    const inPlace = layout && clampLayout(size, { kind: next, a: next === layout.kind ? layout.a : Math.floor(size[axes.a] / 2), b: axes.b ? Math.floor(size[axes.b] / 2) : 0 });
+    const inPlace = (layout || custom) && clampLayout(size, { kind: next, a: next === layout?.kind ? layout.a : Math.floor(size[axes.a] / 2), b: axes.b ? Math.floor(size[axes.b] / 2) : 0 });
     if (inPlace && planValid({ size, shape, layout: inPlace })) return reshape(dodgeFurniture({ size, shape, layout: inPlace }, objects));
     const added = addLayout(size, next);
     // Вырез у пристройки ни к чему: он был у одной комнаты.
@@ -83,12 +83,16 @@ export function RoomPlanEditor() {
     <>
       <MiniPlan />
       <p className="plan-summary">
-        {layout ? `Комнат: ${roomCount(room)}` : SHAPE_LABELS[kind]}, {meters(size.w)} × {meters(size.h)} м · {squareMeters(floorCells(room))} м²
+        {custom ? `Свой план, комнат: ${roomCount(room)}` : layout ? `Комнат: ${roomCount(room)}` : SHAPE_LABELS[kind]}, {meters(size.w)} × {meters(size.h)} м · {squareMeters(floorCells(room))} м²
       </p>
 
-      <span className="style-picker-label">Комнаты</span>
+      <button type="button" className="book-submit plan-open" onClick={() => useEditorStore.getState().setDrawing(true)}>
+        ✏️ Нарисовать план
+      </button>
+
+      <span className="style-picker-label">{custom ? 'Вместо своего плана — готовый' : 'Комнаты'}</span>
       <div className="chip-row plan-kinds" role="group" aria-label="Планировка">
-        <button type="button" className="chip chip-small" aria-pressed={!layout} onClick={() => layout && setLayout(null)}>
+        <button type="button" className="chip chip-small" aria-pressed={!layout && !custom} onClick={() => (layout || custom) && setLayout(null)}>
           Одна
         </button>
         {LAYOUT_KINDS.map((item) => (
@@ -127,6 +131,8 @@ export function RoomPlanEditor() {
         </>
       )}
 
+      {!custom && (
+      <>
       <span className="style-picker-label">Форма</span>
 
       <div className="chip-row plan-kinds" role="group" aria-label="Форма комнаты">
@@ -163,6 +169,9 @@ export function RoomPlanEditor() {
             onChange={(cutH) => setCut({ cutH })}
           />
         </>
+      )}
+
+      </>
       )}
 
       <div className="chip-row plan-actions">
@@ -219,8 +228,8 @@ function MiniPlan() {
   const character = useWorldStore((s) => s.world.character.pos);
   const { size }: RoomPlan = room;
   const { innerLines, doors } = houseOf(room);
-  const path = floorOutline(room)
-    .map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.z}`)
+  const path = floorOutlines(room)
+    .map((loop) => `${loop.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.z}`).join('')}Z`)
     .join('');
   return (
     <svg
@@ -229,7 +238,7 @@ function MiniPlan() {
       role="img"
       aria-label="План комнаты сверху"
     >
-      <path d={`${path}Z`} className="mini-plan-floor" />
+      <path d={path} fillRule="evenodd" className="mini-plan-floor" />
       {objects.map((object) => {
         const def = CATALOG[object.defId];
         if (!def || def.mount) return null;

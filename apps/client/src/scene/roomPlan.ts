@@ -4,7 +4,7 @@ import type { GridPos, GridSize, Rotation, RoomConfig, RoomLayout, RoomShape } f
  * План дома: какие клетки — пол (прямоугольник size минус вырез shape) и на какие комнаты он поделён (layout).
  * Всё остальное — стены, двери, контур пола, где можно ходить и что на какой стене висит — вычисляется отсюда, а не хранится.
  */
-export type RoomPlan = Pick<RoomConfig, 'size' | 'shape' | 'layout'>;
+export type RoomPlan = Pick<RoomConfig, 'size' | 'shape' | 'layout' | 'custom'>;
 
 /** Стороны дома в клетках (клетка — полметра): от 3 до 12 метров. */
 export const MIN_SIDE = 6;
@@ -102,7 +102,7 @@ const DOOR_PAIRS: Record<LayoutKind, [number, number][]> = {
   four: [[0, 1], [0, 2], [2, 3]],
 };
 
-export const roomCount = (plan: RoomPlan) => (plan.layout ? ROOM_COUNT[plan.layout.kind] : 1);
+export const roomCount = (plan: RoomPlan) => plan.custom?.count ?? (plan.layout ? ROOM_COUNT[plan.layout.kind] : 1);
 
 /** Вдоль какой стороны дома ходят перегородки a и b (нет — второй перегородки нет). */
 export function splitAxes(kind: LayoutKind): { a: 'w' | 'h'; b?: 'w' | 'h' } {
@@ -186,6 +186,8 @@ export interface House {
   roomAt: (x: number, z: number) => number;
   /** Есть ли стена между соседними (по стороне) клетками пола. */
   wallBetween: (ax: number, az: number, bx: number, bz: number) => boolean;
+  /** Проём ли двери между соседними клетками. */
+  openingBetween: (ax: number, az: number, bx: number, bz: number) => boolean;
   doors: Door[];
   /** Клетки у проёмов: мебель сюда не ставится, иначе не пройти. */
   atDoor: (x: number, z: number) => boolean;
@@ -198,7 +200,8 @@ export interface House {
 const houses = new Map<string, House>();
 const HOUSE_CACHE = 64;
 
-const planKey = ({ size, shape, layout }: RoomPlan) =>
+const planKey = ({ size, shape, layout, custom }: RoomPlan) =>
+  custom?.id ??
   `${size.w}x${size.h}|${shape ? `${shape.kind}${shape.turn}:${shape.cutW}:${shape.cutH}` : ''}|${layout ? `${layout.kind}:${layout.a}:${layout.b}:${layout.doors ? JSON.stringify(layout.doors) : ''}` : ''}`;
 
 export function houseOf(plan: RoomPlan): House {
@@ -206,21 +209,43 @@ export function houseOf(plan: RoomPlan): House {
   let house = houses.get(key);
   if (!house) {
     // Копия: план мог прийти черновиком стора (immer), который скоро станет недоступен.
-    house = buildHouse(JSON.parse(JSON.stringify({ size: plan.size, shape: plan.shape, layout: plan.layout })) as RoomPlan);
+    house = buildHouse(JSON.parse(JSON.stringify({ size: plan.size, shape: plan.shape, layout: plan.layout, custom: plan.custom })) as RoomPlan);
     if (houses.size >= HOUSE_CACHE) houses.delete(houses.keys().next().value!);
     houses.set(key, house);
   }
   return house;
 }
 
+/** Граница двух соседних клеток — место для куска стены: alongX — стена вдоль x. */
+export const edgeKey = (alongX: boolean, line: number, i: number) => `${alongX ? 'x' : 'z'}:${line}:${i}`;
+
+export function parseEdge(key: string) {
+  const [axis, line, i] = key.split(':');
+  return { alongX: axis === 'x', line: Number(line), i: Number(i) };
+}
+
+/** Клетки по обе стороны границы. */
+export const edgeSides = (alongX: boolean, line: number, i: number): [GridPos, GridPos] =>
+  alongX
+    ? [
+        { x: i, z: line - 1 },
+        { x: i, z: line },
+      ]
+    : [
+        { x: line - 1, z: i },
+        { x: line, z: i },
+      ];
+
 function buildHouse(plan: RoomPlan): House {
-  const { size, layout } = plan;
+  const { size, layout, custom } = plan;
   const cuts = cutRects(plan);
   const grid = new Int8Array(size.w * size.h).fill(-1);
   for (let z = 0; z < size.h; z++) {
     for (let x = 0; x < size.w; x++) {
       if (cuts.some((c) => x >= c.x && x < c.x + c.w && z >= c.z && z < c.z + c.h)) continue;
-      grid[z * size.w + x] = layout ? roomIndex(layout, x, z) : 0;
+      const letter = custom ? (custom.cells[z]?.[x] ?? '.') : '';
+      if (letter === '.') continue;
+      grid[z * size.w + x] = custom ? letter.charCodeAt(0) - 97 : layout ? roomIndex(layout, x, z) : 0;
     }
   }
   const roomAt = (x: number, z: number) => (x < 0 || z < 0 || x >= size.w || z >= size.h ? -1 : grid[z * size.w + x]!);
@@ -262,35 +287,45 @@ function buildHouse(plan: RoomPlan): House {
     }
   }
 
-  const doors = layout ? placeDoors(layout, rooms.length, shared) : [];
+  // Нарисованные двери — как нарисованы; в готовой планировке — по одной между комнатами.
+  const doors: Door[] = custom
+    ? custom.doors.map((key) => {
+        const { alongX, line, i } = parseEdge(key);
+        const [p, q] = edgeSides(alongX, line, i).map((cell) => roomAt(cell.x, cell.z)) as [number, number];
+        return { rooms: [Math.min(p, q), Math.max(p, q)], key, alongX, line, at: i, spots: [i] };
+      })
+    : layout
+      ? placeDoors(layout, rooms.length, shared)
+      : [];
   const openings = new Set<string>();
   const nearDoor = new Set<string>();
   for (const door of doors) {
     for (let i = door.at; i < door.at + DOOR_WIDTH; i++) {
-      openings.add(`${door.alongX ? 'x' : 'z'}:${door.line}:${i}`);
+      openings.add(edgeKey(door.alongX, door.line, i));
       for (const side of [door.line - 1, door.line]) nearDoor.add(door.alongX ? `${i}:${side}` : `${side}:${i}`);
     }
   }
-  const wallBetween = (ax: number, az: number, bx: number, bz: number) => {
-    const p = roomAt(ax, az);
-    const q = roomAt(bx, bz);
-    if (p < 0 || q < 0 || p === q) return false;
-    return !openings.has(ax === bx ? `x:${Math.max(az, bz)}:${ax}` : `z:${Math.max(ax, bx)}:${az}`);
-  };
+  // Все стены внутри дома, без проёмов.
+  const walls = new Set(custom ? custom.walls : shared.flatMap(({ alongX, line, from, to }) => Array.from({ length: to - from }, (_, k) => edgeKey(alongX, line, from + k))));
+  for (const key of openings) walls.delete(key);
+  const between = (ax: number, az: number, bx: number, bz: number) => (ax === bx ? edgeKey(true, Math.max(az, bz), ax) : edgeKey(false, Math.max(ax, bx), az));
+  const wallBetween = (ax: number, az: number, bx: number, bz: number) => walls.size > 0 && walls.has(between(ax, az, bx, bz));
+  const openingBetween = (ax: number, az: number, bx: number, bz: number) => openings.size > 0 && openings.has(between(ax, az, bx, bz));
 
-  // Куски общих стен за вычетом проёмов.
-  const innerLines = shared.flatMap(({ alongX, line, from, to }) => {
-    const parts: InnerLine[] = [];
-    let begin = from;
-    for (const door of doors.filter((d) => d.alongX === alongX && d.line === line && d.at >= from && d.at < to).sort((p, q) => p.at - q.at)) {
-      if (door.at > begin) parts.push({ alongX, line, from: begin, to: door.at });
-      begin = door.at + DOOR_WIDTH;
+  // Прямые куски стен.
+  const innerLines: InnerLine[] = [];
+  for (const alongX of [true, false]) {
+    for (let line = 1; line < (alongX ? size.h : size.w); line++) {
+      let run: InnerLine | null = null;
+      for (let i = 0; i < (alongX ? size.w : size.h); i++) {
+        if (!walls.has(edgeKey(alongX, line, i))) run = null;
+        else if (run) run.to = i + 1;
+        else innerLines.push((run = { alongX, line, from: i, to: i + 1 }));
+      }
     }
-    if (begin < to) parts.push({ alongX, line, from: begin, to });
-    return parts;
-  });
+  }
 
-  return { plan, isFloor, roomAt, wallBetween, doors, atDoor: (x, z) => nearDoor.has(`${x}:${z}`), innerLines, rooms };
+  return { plan, isFloor, roomAt, wallBetween, openingBetween, doors, atDoor: (x, z) => nearDoor.has(`${x}:${z}`), innerLines, rooms };
 }
 
 /** Двери: по одной на пару, пока все комнаты не соединены. Сначала — пары из планировки, потом любые соседние. */
@@ -316,6 +351,8 @@ function placeDoors(layout: RoomLayout, count: number, shared: (InnerLine & { pa
 
 /** Годится ли план: все комнаты не крошечные, цельные, и из любой можно пройти в любую. */
 export function planValid(plan: RoomPlan) {
+  // Нарисованный план проверен при рисовании (editor/customPlan).
+  if (plan.custom) return true;
   const house = houseOf(plan);
   if (house.doors.length !== house.rooms.length - 1) return false;
   return house.rooms.every((room, index) => {
@@ -365,6 +402,23 @@ export function wallBehind(house: House, x: number, z: number, rotation: Rotatio
 /** Комната по ту сторону стены (−1 — улица). */
 export const roomBehind = (house: House, x: number, z: number, rotation: Rotation) => house.roomAt(x + BEHIND[rotation].x, z + BEHIND[rotation].z);
 
+/** Столько клеток за стеной она закрывает от камеры диорамы: четыре метра. */
+const COVER_DEPTH = 8;
+
+/** Стоит ли за внешней стеной другая часть дома: такая стена загораживает её. У дома из одной комнаты это не важно. */
+function coversFloor(house: House, x: number, z: number, rotation: Rotation) {
+  if (house.rooms.length < 2) return false;
+  const { x: dx, z: dz } = BEHIND[rotation];
+  for (let k = 2; k <= COVER_DEPTH; k++) if (house.isFloor(x + dx * k, z + dz * k)) return true;
+  return false;
+}
+
+/** Сторона стены за спиной у предмета в этой клетке — что о ней нужно, чтобы понять, видна ли она (scene/wallView). */
+export function wallSideAt(house: House, x: number, z: number, rotation: Rotation) {
+  const other = roomBehind(house, x, z, rotation);
+  return { rotation, room: house.roomAt(x, z), other, covers: other < 0 && coversFloor(house, x, z, rotation) };
+}
+
 /** Прямой кусок стены: одна её сторона, обращённая в комнату room. */
 export interface WallSegment {
   /** Куда смотрит внутрь комнаты — как поворот настенного предмета: 0 — в +z, 90 — в −x, 180 — в −z, 270 — в +x. */
@@ -377,6 +431,8 @@ export interface WallSegment {
   room: number;
   /** Комната за стеной; −1 — внешняя стена. */
   other: number;
+  /** Внешняя стена, за которой — другая часть дома (углубление, дворик): стоя, она её загораживает. */
+  covers: boolean;
   /**
    * Что на концах. Угол комнаты выступает наружу (outer) или внутрь (inner) — там стены подгоняются друг к другу;
    * flat — стена продолжается (другая комната, проём) или упирается в другую.
@@ -413,8 +469,8 @@ export function wallSegments(plan: RoomPlan): WallSegment[] {
     runs(
       plan,
       rotation,
-      (x, z) => (wallBehind(house, x, z, rotation) ? { room: house.roomAt(x, z), other: roomBehind(house, x, z, rotation) } : null),
-      (a, b) => a.room === b.room && a.other === b.other,
+      (x, z) => (wallBehind(house, x, z, rotation) ? wallSideAt(house, x, z, rotation) : null),
+      (a, b) => a.room === b.room && a.other === b.other && a.covers === b.covers,
     ).map(({ row, from, to, mark }) => {
       /** Что за концом: last — крайняя клетка стены, next — следующая за ней. */
       const endAt = (lastIndex: number, nextIndex: number): WallEnd => {
@@ -429,11 +485,14 @@ export function wallSegments(plan: RoomPlan): WallSegment[] {
         }
         // Стена между комнатами: упёрлась во внешнюю — просто до неё; в другую такую же — угол комнаты.
         if (!floor) return 'flat';
+        // Стена идёт дальше (у другой пары комнат) или дальше проём.
+        const past = { x: next.x + BEHIND[rotation].x, z: next.z + BEHIND[rotation].z };
+        if (house.wallBetween(next.x, next.z, past.x, past.z) && !house.wallBetween(last.x, last.z, next.x, next.z)) return 'flat';
+        if (house.openingBetween(next.x, next.z, past.x, past.z)) return 'flat';
         if (house.wallBetween(last.x, last.z, next.x, next.z)) return 'outer';
-        const beyond = { x: next.x + BEHIND[rotation].x, z: next.z + BEHIND[rotation].z };
-        return house.roomAt(beyond.x, beyond.z) === mark.room && house.roomAt(next.x, next.z) === mark.room ? 'inner' : 'flat';
+        return house.roomAt(past.x, past.z) === mark.room && house.roomAt(next.x, next.z) === mark.room ? 'inner' : 'flat';
       };
-      return { rotation, row, from, to, room: mark.room, other: mark.other, start: endAt(from, from - 1), end: endAt(to - 1, to) };
+      return { ...mark, row, from, to, start: endAt(from, from - 1), end: endAt(to - 1, to) };
     }),
   );
 }
@@ -460,6 +519,7 @@ export function doorSegments(plan: RoomPlan): WallSegment[] {
         to: door.at + DOOR_WIDTH,
         room: house.roomAt(cell.x, cell.z),
         other: roomBehind(house, cell.x, cell.z, rotation),
+        covers: false,
         start: 'flat' as const,
         end: 'flat' as const,
       };
@@ -479,8 +539,9 @@ export const wallLine = (segment: Pick<WallSegment, 'rotation' | 'row'>) =>
 /**
  * Контур пола — замкнутая ломаная по углам клеток, отодвинутая наружу на margin клеток (под стены и подставку).
  * Обходим так, чтобы пол был справа: задняя стена слева направо, правая вперёд, передняя назад влево, левая назад.
+ * Первая ломаная — внешняя, остальные (у нарисованного плана) — дворики внутри дома.
  */
-export function floorOutline(plan: RoomPlan, margin = 0): { x: number; z: number }[] {
+export function floorOutlines(plan: RoomPlan, margin = 0): { x: number; z: number }[][] {
   const { isFloor } = houseOf(plan);
   const edges = WALL_ROTATIONS.flatMap((rotation) => {
     const out = BEHIND[rotation];
@@ -494,16 +555,23 @@ export function floorOutline(plan: RoomPlan, margin = 0): { x: number; z: number
   });
   const key = (p: GridPos) => `${p.x}:${p.z}`;
   const byStart = new Map(edges.map((edge) => [key(edge.start), edge]));
-  const points: { x: number; z: number }[] = [];
-  let edge = edges[0]!;
-  for (let i = 0; i < edges.length; i++) {
-    const next = byStart.get(key(edge.end));
-    if (!next) break;
-    // Угол сдвигается наружу от обеих своих стен.
-    points.push({ x: edge.end.x + (edge.out.x + next.out.x) * margin, z: edge.end.z + (edge.out.z + next.out.z) * margin });
-    edge = next;
+  const loops: { x: number; z: number }[][] = [];
+  const left = new Set(edges);
+  while (left.size > 0) {
+    const points: { x: number; z: number }[] = [];
+    let edge = left.values().next().value!;
+    while (left.delete(edge)) {
+      const next = byStart.get(key(edge.end));
+      if (!next) break;
+      // Угол сдвигается наружу от обеих своих стен.
+      points.push({ x: edge.end.x + (edge.out.x + next.out.x) * margin, z: edge.end.z + (edge.out.z + next.out.z) * margin });
+      edge = next;
+    }
+    loops.push(points);
   }
-  return points;
+  const area = (points: { x: number; z: number }[]) =>
+    Math.abs(points.reduce((sum, p, i) => sum + p.x * points[(i + 1) % points.length]!.z - points[(i + 1) % points.length]!.x * p.z, 0));
+  return loops.sort((a, b) => area(b) - area(a));
 }
 
 /** Как комнаты зовут, пока их не назвали. */
@@ -519,7 +587,8 @@ export const roomName = (room: RoomConfig, index: number) => room.rooms?.[index]
 
 /** Пол и обои комнаты. */
 export function roomSurfaces(room: RoomConfig, index: number) {
-  if (index === 0) return { floor: room.floor, wall: room.wall };
+  // У нарисованного плана отделка записана у каждой комнаты.
+  if (index === 0 && !room.custom) return { floor: room.floor, wall: room.wall };
   const own = room.rooms?.[index];
   return { floor: own?.floor ?? room.floor, wall: own?.wall ?? room.wall };
 }

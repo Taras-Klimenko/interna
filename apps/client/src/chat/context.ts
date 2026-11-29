@@ -81,7 +81,7 @@ export function buildChatContext(): ChatContext {
       width: world.room.size.w * CELL_SIZE,
       depth: world.room.size.h * CELL_SIZE,
       area: floorCells(world.room) * CELL_SIZE * CELL_SIZE,
-      shape: SHAPE_LABELS[world.room.shape?.kind ?? 'rect'].toLowerCase(),
+      shape: world.room.custom ? 'свободной формы' : SHAPE_LABELS[world.room.shape?.kind ?? 'rect'].toLowerCase(),
     },
     rooms: several
       ? house.rooms.map((room, index) => ({ id: `r${index}`, name: roomName(world.room, index), width: room.w * CELL_SIZE, depth: room.h * CELL_SIZE }))

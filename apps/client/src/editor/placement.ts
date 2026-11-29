@@ -139,6 +139,8 @@ export function canPlace(
     for (let dx = 0; dx < size.w; dx++) {
       const [x, z] = [pos.x + dx, pos.z + dz];
       if (house.roomAt(x, z) !== roomIndex) return false;
+      // Перегородка внутри комнаты: предмет не может стоять по обе её стороны сразу.
+      if ((dx > 0 && house.wallBetween(x - 1, z, x, z)) || (dz > 0 && house.wallBetween(x, z - 1, x, z))) return false;
       if (solid && house.atDoor(x, z)) return false;
       if (!def.mount) continue;
       // Настенный предмет — у своей стены всей шириной: рамка с поворотом 0 смотрит в +z, значит, стена у неё за спиной, в −z.

@@ -156,6 +156,23 @@ export interface RoomLayout {
   doors?: Record<string, number>;
 }
 
+/**
+ * Нарисованный план дома — вместо формы и планировки. Комнаты найдены по замкнутым стенам,
+ * отделка и названия — в RoomConfig.rooms по тем же номерам.
+ */
+export interface CustomPlan {
+  /** Меняется с каждой правкой: по нему план узнают в кэше. */
+  id: string;
+  /** Ряды клеток сверху вниз: «.» — пола нет, буква — номер комнаты (a — 0, b — 1…). */
+  cells: string[];
+  /** Сколько комнат. */
+  count: number;
+  /** Стены между клетками пола (без проёмов): «x:линия:клетка» — стена вдоль x, «z:линия:клетка» — вдоль z. */
+  walls: string[];
+  /** Двери: где начинается проём в две клетки, в той же записи. */
+  doors: string[];
+}
+
 export interface HouseRoom {
   name?: string;
   floor?: string;
@@ -169,6 +186,8 @@ export interface RoomConfig {
   shape?: RoomShape;
   /** Нет — одна комната на весь пол. */
   layout?: RoomLayout;
+  /** План, нарисованный от руки: тогда shape и layout нет. */
+  custom?: CustomPlan;
   /** Названия и отделка комнат по номерам. Чего нет — берётся по умолчанию; отделка комнаты 0 — floor и wall ниже. */
   rooms?: HouseRoom[];
   floor: string;

@@ -16,7 +16,7 @@ import { useMusicStore } from '../audio/player';
 import { footprintCenter, rotatedFootprint, rotationToRadians, worldToCell } from './grid';
 import { setCameraRotateLock } from './CameraRig';
 import { facingOf, isFlat } from '../editor/placement';
-import { INNER_WALL, houseOf, roomBehind, wallBehind, type RoomPlan } from './roomPlan';
+import { INNER_WALL, houseOf, wallBehind, wallSideAt, type RoomPlan } from './roomPlan';
 
 const COLORS = {
   selected: '#c9845f',
@@ -77,7 +77,7 @@ export function PlacedObjectMesh({ object, room, variant = 'normal', valid = tru
   // Настенный предмет на стене между комнатами висит на её поверхности, а не на границе клеток внутри стены.
   const house = houseOf(room);
   const { x: cellX, z: cellZ } = object.pos;
-  const side = { rotation: object.rotation, room: house.roomAt(cellX, cellZ), other: roomBehind(house, cellX, cellZ, object.rotation) };
+  const side = wallSideAt(house, cellX, cellZ, object.rotation);
   if (def.mount && wallBehind(house, cellX, cellZ, object.rotation) === 'inner') {
     const facing = facingOf(object.rotation);
     center.x += facing.x * (INNER_WALL / 2);
