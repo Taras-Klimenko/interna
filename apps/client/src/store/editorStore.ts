@@ -6,8 +6,9 @@ import { useUiStore } from './uiStore';
 import { furnitureCells, reshapeObjects } from '../editor/reshape';
 import { finishPlan, startWork, type PlanWork } from '../editor/customPlan';
 import type { Tool } from '../editor/strokes';
-import { CELL_SIZE, type GridSize } from '@interna/shared';
 import { houseOf, planValid, roomSurfaces, type RoomPlan } from '../scene/roomPlan';
+import { activeLevel, cellInScene, characterLevel } from '../scene/levels';
+import { anyStairsProblem, isStairs, shiftStairs, stairsProblem } from '../scene/stairs';
 import { canPlace, clampToRoom, findFreeSpot, findFreeWallSpot, footprintOf, isWallMounted, nextRotation } from '../editor/placement';
 
 /**
@@ -21,6 +22,8 @@ export interface Draft {
   offset: GridPos;
   sourceId: string | null;
   valid: boolean;
+  /** Почему нельзя — если причина не в самом месте (лестнице мешает этаж выше). */
+  problem?: string | null;
 }
 
 interface EditorStore {
@@ -88,7 +91,9 @@ function withValidity(draft: Omit<Draft, 'valid'>): Draft {
     world.objects,
     characterCells(),
   );
-  return { ...draft, valid };
+  // Лестнице нужен этаж выше: пол над ней, площадка, проём без вещей.
+  const problem = valid && isStairs(draft.defId) ? stairsProblem(world, activeLevel(world), { id: draft.sourceId ?? 'draft', defId: draft.defId, pos: draft.pos, rotation: draft.rotation }) : null;
+  return { ...draft, valid: valid && !problem, problem };
 }
 
 export const useEditorStore = create<EditorStore>()((set, get) => {
@@ -98,11 +103,20 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
    * Дом стоит серединой в начале координат: вырос — и весь сдвинулся. Говорим камере, на сколько, чтобы она
    * сдвинулась вместе с ним и дом на экране не прыгнул (CameraRig).
    */
-  function keepInView(before: GridSize, after: GridSize, shift: GridPos) {
-    const x = shift.x * CELL_SIZE - ((after.w - before.w) * CELL_SIZE) / 2;
-    const z = shift.z * CELL_SIZE - ((after.h - before.h) * CELL_SIZE) / 2;
-    if (x || z) useUiStore.setState((s) => ({ houseMoved: { x, z, seq: s.houseMoved.seq + 1 } }));
+  function keepInView(before: { x: number; z: number }) {
+    // Та же клетка (бывшая (0, 0)) — где она теперь в сцене. Верхний этаж вырос — сам дом на месте, сдвига нет.
+    const { world } = useWorldStore.getState();
+    const after = cellInScene(world, activeLevel(world), lastShift);
+    const x = after.x - before.x;
+    const z = after.z - before.z;
+    if (Math.abs(x) > 1e-6 || Math.abs(z) > 1e-6) useUiStore.setState((s) => ({ houseMoved: { x, z, seq: s.houseMoved.seq + 1 } }));
   }
+  /** На сколько сдвинулись клетки в последней перестройке. */
+  let lastShift: GridPos = { x: 0, z: 0 };
+  const sceneOfFirstCell = () => {
+    const { world } = useWorldStore.getState();
+    return cellInScene(world, activeLevel(world), { x: 0, z: 0 });
+  };
 
   /** Применить новый план: вещи переставляются сами. shift — на сколько сдвинулись клетки дома. */
   function applyPlan(plan: RoomPlan, extra: RoomPlanExtra, shift: GridPos = { x: 0, z: 0 }) {
@@ -110,17 +124,29 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     const moved = shift.x || shift.z;
     const move = (pos: GridPos) => ({ x: pos.x + shift.x, z: pos.z + shift.z });
     const objects = moved ? world.objects.map((object) => ({ ...object, pos: move(object.pos) })) : world.objects;
-    const result = reshapeObjects(world.room, plan, objects);
+    // Проёмы и площадки лестниц — в новом плане тоже (со сдвигом клеток): вещи их обходят.
+    const result = reshapeObjects(world.room, { ...plan, stairs: shiftStairs(world.room.stairs, shift) }, objects);
     if (!result.ok) {
       notify(`Не хватает места: ${result.name}. Уберите что-нибудь и попробуйте снова`);
       return false;
     }
     set({ draft: null, grab: null });
-    keepInView(world.room.size, plan.size, shift);
+    const before = sceneOfFirstCell();
+    // Персонаж сдвигается вместе с клетками, только если он на этом этаже.
+    const here = characterLevel(world) === activeLevel(world);
     // Без перестановок массив всё равно новый: по нему видно, что после этого шага ничего не двигали.
-    setRoomPlan(plan, [...result.objects], { ...extra, ...(moved ? { character: move(world.character.pos) } : {}) });
+    setRoomPlan(plan, [...result.objects], { ...extra, shift, ...(moved && here ? { character: move(world.character.pos) } : {}) });
+    lastShift = shift;
+    keepInView(before);
     const after = useWorldStore.getState().world.objects;
     set((s) => ({ reshapeHistory: [...s.reshapeHistory, { room: world.room, objects: world.objects, character: world.character.pos, after, shift }] }));
+    // Перестройка сломала лестницу (над ней не осталось пола, площадку заняли) — возвращаем как было.
+    const broken = anyStairsProblem(useWorldStore.getState().world);
+    if (broken) {
+      get().undoReshape();
+      notify(broken);
+      return false;
+    }
     if (result.moved > 0) notify(result.moved === 1 ? 'Одной вещи пришлось подвинуться' : `Подвинулось вещей: ${result.moved}`);
     return true;
   }
@@ -200,7 +226,7 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
       if (!draft) return false;
       const checked = withValidity(draft);
       if (!checked.valid) {
-        notify('Здесь не поместится');
+        notify(checked.problem ?? 'Здесь не поместится');
         // Переносимый предмет возвращается на место, новый остаётся в руке — можно попробовать снова.
         if (checked.sourceId) set({ draft: null });
         else set({ draft: checked });
@@ -257,7 +283,9 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
         footprintOf(object.defId, rotation),
         world.room.size,
       );
-      const ok = canPlace({ defId: object.defId, pos, rotation, ignoreId: object.id }, world.room, world.objects, characterCells());
+      const ok =
+        canPlace({ defId: object.defId, pos, rotation, ignoreId: object.id }, world.room, world.objects, characterCells()) &&
+        !(isStairs(object.defId) && stairsProblem(world, activeLevel(world), { ...object, pos, rotation }));
       if (ok) moveObject(object.id, pos, rotation);
       else notify('Для поворота не хватает места');
     },
@@ -291,10 +319,13 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
       set((s) => ({ draft: null, grab: null, reshapeHistory: s.reshapeHistory.slice(0, -1) }));
       const { size, shape, layout, custom, rooms, floor, wall } = last.room;
       const back = { x: 0 - last.shift.x, z: 0 - last.shift.z };
-      keepInView(world.room.size, size, back);
+      const before = sceneOfFirstCell();
       // Номера комнат у нарисованного плана меняются вместе с ним — названия и отделку возвращаем тоже.
       const names = custom || world.room.custom ? { rooms, floor, wall } : {};
-      setRoomPlan({ size, shape, layout, custom }, last.objects, { ...names, character: last.character });
+      const here = characterLevel(world) === activeLevel(world);
+      setRoomPlan({ size, shape, layout, custom }, last.objects, { ...names, shift: back, ...(here ? { character: last.character } : {}) });
+      lastShift = back;
+      keepInView(before);
       return back;
     },
 
@@ -308,4 +339,11 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
       }
     },
   };
+});
+
+// Открыли другой этаж: история перестроек и выбор относились к прежнему.
+useWorldStore.subscribe((state, previous) => {
+  if (activeLevel(state.world) !== activeLevel(previous.world)) {
+    useEditorStore.setState({ reshapeHistory: [], draft: null, grab: null, selectedId: null });
+  }
 });

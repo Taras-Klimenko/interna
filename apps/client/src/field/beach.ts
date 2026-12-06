@@ -30,9 +30,9 @@ export const inland = (x: number, z: number) => shoreX(z) - x;
 
 /** Дверь вашего дома на прогулке: выше места, откуда она начинается, лицом к морю. */
 export const BEACH_HOME = { x: shoreX(0) - 15, z: 0, out: { x: 1, z: 0 } };
-/** 0 — место для дома, 1 — дальше от него. */
-const homeFlat = (x: number, z: number) => smoothstep(13, 22, Math.hypot(x - (BEACH_HOME.x - 6), z));
-const nearHome = (x: number, z: number) => Math.hypot(x - (BEACH_HOME.x - 6), z) < 15;
+/** 0 — у двери домой (там ровно), 1 — дальше. */
+const homeFlat = (x: number, z: number) => smoothstep(4, 10, Math.hypot(x - BEACH_HOME.x, z - BEACH_HOME.z));
+const nearHome = (x: number, z: number) => Math.hypot(x - BEACH_HOME.x, z - BEACH_HOME.z) < 5;
 
 /** Дюны: сколько их «проступает» в этой точке суши (0 — пляж, 1 — гряда дюн). */
 const duneMask = (d: number) => smoothstep(16, 34, d);

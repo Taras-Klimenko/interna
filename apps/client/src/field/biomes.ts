@@ -1,7 +1,7 @@
 import { useUiStore, type Biome } from '../store/uiStore';
 import * as meadow from './terrain';
 import * as beach from './beach';
-import { insideHome, type HomeSpot } from './home';
+import { insideDoor, type HomeSpot } from './home';
 
 /**
  * Что прогулке нужно знать о месте: высоту земли, куда можно ступить и откуда начинать.
@@ -19,13 +19,13 @@ export interface Terrain {
 export const TERRAINS: Record<Biome, Terrain> = {
   meadow: {
     heightAt: meadow.heightAt,
-    canStandAt: (x, z, radius) => meadow.canStandAt(x, z, radius) && !insideHome(meadow.MEADOW_HOME, x, z, radius),
+    canStandAt: (x, z, radius) => meadow.canStandAt(x, z, radius) && !insideDoor(meadow.MEADOW_HOME, x, z, radius),
     start: { x: 0, z: 2, yaw: 0 },
     home: meadow.MEADOW_HOME,
   },
   beach: {
     heightAt: beach.heightAt,
-    canStandAt: (x, z, radius) => beach.canStandAt(x, z, radius) && !insideHome(beach.BEACH_HOME, x, z, radius),
+    canStandAt: (x, z, radius) => beach.canStandAt(x, z, radius) && !insideDoor(beach.BEACH_HOME, x, z, radius),
     start: beach.BEACH_START,
     home: beach.BEACH_HOME,
   },

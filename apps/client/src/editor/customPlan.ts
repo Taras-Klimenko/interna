@@ -39,7 +39,8 @@ const inside = (work: PlanWork, alongX: boolean, line: number, i: number) => edg
 
 /** Черновик из любого плана: прямоугольного, с вырезом, готовой планировки или уже нарисованного. */
 export function startWork(plan: RoomPlan): PlanWork {
-  const house = houseOf(plan);
+  // Проёмы над лестницами — не часть плана: там пол, просто открытый.
+  const house = houseOf({ size: plan.size, shape: plan.shape, layout: plan.layout, custom: plan.custom });
   const cells = new Map<string, number>();
   for (let z = 0; z < plan.size.h; z++) {
     for (let x = 0; x < plan.size.w; x++) if (house.isFloor(x, z)) cells.set(cellKey(x, z), house.roomAt(x, z));

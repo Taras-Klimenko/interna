@@ -15,10 +15,12 @@ export interface ChatContext {
   ownerInside: boolean;
   /** Габариты комнаты в метрах и форма словами. */
   room: { width: number; depth: number; area: number; shape: string };
-  /** Комнаты дома (если их несколько) и в какой из них персонаж. */
-  rooms: { id: string; name: string; width: number; depth: number }[];
+  /** Комнаты дома (если их несколько) и в какой из них персонаж. floor — этаж (с 1), если этажей несколько. */
+  rooms: { id: string; name: string; floor?: number; width: number; depth: number }[];
+  /** Этажи, если их несколько: сколько, на каком персонаж и какой открыт у хозяина (с 1). */
+  floors?: { count: number; character: number; open: number };
   characterRoom?: string;
-  objects: { id: string; name: string; room?: string; state?: string; can: ('light' | 'water' | 'music' | 'books')[]; on?: boolean; tracks: string[] }[];
+  objects: { id: string; name: string; room?: string; floor?: number; state?: string; can: ('light' | 'water' | 'music' | 'books')[]; on?: boolean; tracks: string[] }[];
   books: { title: string; author: string; shelfId: string; note: string; percent?: number }[];
   playlist: string[];
   nowPlaying?: string;

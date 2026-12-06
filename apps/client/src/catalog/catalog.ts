@@ -97,6 +97,14 @@ const items: ObjectDef[] = [
     mount: { kind: 'wall', bottom: 0.05 },
     components: [{ type: 'entrance' }],
   }),
+  // Лестница на этаж выше — собирается в сцене (scene/StairsModel). Над ней на следующем этаже — проём.
+  placeholder('stairs', {
+    name: 'Лестница',
+    color: '#a77b56',
+    footprint: { w: 2, h: 6 },
+    height: 2.8,
+    components: [{ type: 'stairs' }],
+  }),
   fromModel('rug', 'Carpet_1', { name: 'Ковёр', color: '#c98a6a' }),
   fromModel('rugRound', 'Carpet_Round', { name: 'Круглый ковёр', color: '#c98a6a' }),
 ];
@@ -119,7 +127,7 @@ export interface ShelfLayout {
 }
 
 /** Детали моделей, нужные для взаимодействия. Цифры сняты с геометрии собранной модели и годятся только для неё. */
-export const MODEL_DETAILS: Record<string, { shelves?: ShelfLayout; shadeMaterial?: string; procedural?: 'speaker' | 'frame' | 'window' | 'entrance' }> = {
+export const MODEL_DETAILS: Record<string, { shelves?: ShelfLayout; shadeMaterial?: string; procedural?: 'speaker' | 'frame' | 'window' | 'entrance' | 'stairs' }> = {
   bookshelf: {
     shelves: {
       levels: [0.796, 1.055, 0.536, 1.315, 0.276, 1.575, 0.019],
@@ -135,4 +143,5 @@ export const MODEL_DETAILS: Record<string, { shelves?: ShelfLayout; shadeMateria
   photoFrame: { procedural: 'frame' },
   window: { procedural: 'window' },
   entrance: { procedural: 'entrance' },
+  stairs: { procedural: 'stairs' },
 };

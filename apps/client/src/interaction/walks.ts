@@ -4,6 +4,7 @@ import { facingOf, findFreeWallSpot } from '../editor/placement';
 import { TERRAINS } from '../field/biomes';
 import { resetWalk } from '../field/fieldState';
 import { entranceWall, findEntrance } from '../field/home';
+import { activeLevel, groundObjects } from '../scene/levels';
 import { player } from '../scene/player';
 import { useCharacterStore } from '../store/characterStore';
 import { useEditorStore } from '../store/editorStore';
@@ -57,7 +58,8 @@ function outside(biome: Biome) {
 export function goForWalk(biome: Biome) {
   const ui = useUiStore.getState();
   const { world } = useWorldStore.getState();
-  const entrance = findEntrance(world.objects);
+  // Ждём, пока персонаж дойдёт до двери (она на первом этаже; с другого этажа он спустится по лестнице).
+  const entrance = findEntrance(groundObjects(world));
   const wait = ui.place === 'room' && !ui.firstPerson && ui.walkTogether && entrance && heading === null;
   if (!wait) {
     useCharacterStore.getState().cancelTask();
@@ -83,6 +85,8 @@ useCharacterStore.subscribe((state, previous) => {
 export function goHome(byDoor: boolean) {
   fade(() => {
     const ui = useUiStore.getState();
+    // Входите через дверь — значит, на первый этаж.
+    useWorldStore.getState().setLevel(0);
     const { world, setCharacterPos } = useWorldStore.getState();
     const entrance = findEntrance(world.objects);
     if (entrance) {
@@ -92,7 +96,7 @@ export function goHome(byDoor: boolean) {
       if (ui.walkTogether) {
         const cell = { x: entrance.pos.x + (alongX ? 3 : 0) + inward.x * 3, z: entrance.pos.z + (alongX ? 0 : 3) + inward.z * 3 };
         const free = nearestWalkable(buildOccupancy(world.room, world.objects), cell);
-        if (free) setCharacterPos(free);
+        if (free) setCharacterPos(free, 0);
       }
       if (byDoor) {
         const wall = entranceWall(entrance, world.room.size);
@@ -112,6 +116,8 @@ export function goHome(byDoor: boolean) {
 
 /** Поставить входную дверь на свободное место внешней стены. */
 export function addEntrance() {
+  // Дверь на улицу — на первом этаже.
+  useWorldStore.getState().setLevel(0);
   const { world, addObject } = useWorldStore.getState();
   const spot = findFreeWallSpot('entrance', world.room, world.objects);
   const { notify } = useInteractionStore.getState();
@@ -127,7 +133,7 @@ export function addEntrance() {
 export function steppedIntoDoor(x: number, z: number, dx: number, dz: number) {
   if (justCrossed() || useUiStore.getState().fading) return false;
   const { world } = useWorldStore.getState();
-  const entrance = findEntrance(world.objects);
+  const entrance = activeLevel(world) === 0 ? findEntrance(world.objects) : null;
   if (!entrance) return false;
   const wall = entranceWall(entrance, world.room.size);
   const ahead = (x - wall.x) * wall.inward.x + (z - wall.z) * wall.inward.z;

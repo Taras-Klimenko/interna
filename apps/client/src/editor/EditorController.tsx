@@ -10,6 +10,7 @@ import { useWorldStore } from '../store/worldStore';
 import { setCameraRotateLock } from '../scene/CameraRig';
 import { worldToCell } from '../scene/grid';
 import { canHangOn } from '../scene/wallView';
+import { activeOffset } from '../scene/levels';
 
 /** Сдвиг больше стольких пикселей — уже перетаскивание, а не клик. */
 const DRAG_THRESHOLD_PX = 5;
@@ -48,16 +49,19 @@ export function EditorController() {
       ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const { room } = useWorldStore.getState().world;
+      // Луч — в сцене, клетки — на открытом этаже.
+      const local = activeOffset();
+      FLOOR.constant = -local.y;
       const draftDef = CATALOG[useEditorStore.getState().draft?.defId ?? ''];
       if (draftDef?.mount) {
-        WALL_LEVEL.constant = -wallItemCenter(draftDef);
+        WALL_LEVEL.constant = -wallItemCenter(draftDef) - local.y;
         if (!raycaster.ray.intersectPlane(WALL_LEVEL, hit)) return null;
         // Вешаем только на видимые стены: на опущенной предмет спрятался бы вместе с ней.
-        const spot = wallSpotAt(hit.x, hit.z, room, draftDef.footprint.w, (segment) => canHangOn(camera.position, segment), !needsOuterWall(draftDef.id));
+        const spot = wallSpotAt(hit.x - local.x, hit.z - local.z, room, draftDef.footprint.w, (segment) => canHangOn(camera.position, segment), !needsOuterWall(draftDef.id));
         return { cell: spot.pos, rotation: spot.rotation };
       }
       if (!raycaster.ray.intersectPlane(FLOOR, hit)) return null;
-      const cell = worldToCell(hit.x, hit.z, room.size);
+      const cell = worldToCell(hit.x - local.x, hit.z - local.z, room.size);
       return cell && { cell };
     };
 

@@ -7,6 +7,8 @@ import { useInteractionStore } from '../store/interactionStore';
 import { buildOccupancy, findPath, isWalkable } from '../character/pathfinding';
 import { cellCenter, roomDimensions, worldToCell } from './grid';
 import { floorTest } from './roomPlan';
+import { activeLevel, activeOffset, characterLevel } from './levels';
+import { planRoute, startRoute } from '../character/route';
 
 /** Больше стольких пикселей между нажатием и отпусканием — это вращение камеры, а не клик. */
 const CLICK_TOLERANCE_PX = 5;
@@ -27,7 +29,8 @@ export function FloorPicker() {
 
   // В вырезе пола нет: там нечего подсвечивать и некуда идти.
   const cellAt = (e: ThreeEvent<PointerEvent | MouseEvent>) => {
-    const cell = worldToCell(e.point.x, e.point.z, room.size);
+    const local = activeOffset();
+    const cell = worldToCell(e.point.x - local.x, e.point.z - local.z, room.size);
     return cell && floorTest(room)(cell.x, cell.z) ? cell : null;
   };
 
@@ -37,8 +40,17 @@ export function FloorPicker() {
     useInteractionStore.getState().select(null);
     const goal = cellAt(e);
     if (!goal) return;
-    const start = useWorldStore.getState().world.character.pos;
-    const path = findPath(blocked, start, goal);
+    const { world } = useWorldStore.getState();
+    // Персонаж на другом этаже — идёт сюда через лестницу.
+    if (characterLevel(world) !== activeLevel(world)) {
+      const legs = planRoute(world, { level: characterLevel(world), pos: world.character.pos }, activeLevel(world), (from, occupancy) => {
+        const cells = findPath(occupancy, from, goal);
+        return cells && { cells, target: goal };
+      });
+      if (legs) startRoute(legs);
+      return;
+    }
+    const path = findPath(blocked, world.character.pos, goal);
     if (path && path.length > 0) walk(path, goal);
   };
 

@@ -1,5 +1,7 @@
 import type { GridPos, GridSize, ObjectDef, PlacedObject } from '@interna/shared';
 import { houseOf } from '../scene/roomPlan';
+import { activeLevel, allObjects, characterLevel, levelView, levelsOf } from '../scene/levels';
+import { planRoute, startRoute } from '../character/route';
 import { CATALOG } from '../catalog/catalog';
 import { buildOccupancy, findPath, isWalkable, type Occupancy } from '../character/pathfinding';
 import { cellCenter, footprintCenter, rotatedFootprint } from '../scene/grid';
@@ -87,7 +89,7 @@ export const ACTIONS: Record<ActionId, ActionDef> = {
 };
 
 function playlistOf(objectId: string) {
-  return useWorldStore.getState().world.objects.find((o) => o.id === objectId)?.state.media?.playlist ?? [];
+  return allObjects(useWorldStore.getState().world).find((o) => o.id === objectId)?.state.media?.playlist ?? [];
 }
 
 /** Есть ли у предмета что-то, кроме «просто стоять»: такие предметы открывают карточку по клику. */
@@ -169,8 +171,9 @@ export interface PlannedAction {
   objectId: string;
   action: ActionId;
   arg?: string;
-  /** Вместо предмета — просто пройти в комнату с этим номером. */
+  /** Вместо предмета — просто пройти в комнату с этим номером (на этаже level, по умолчанию — открытом). */
   room?: number;
+  level?: number;
 }
 
 /** Дела, которые персонаж выполнит следом за текущим (несколько просьб в одном ответе в разговоре). */
@@ -198,50 +201,84 @@ export function enqueueCharacterAction(planned: PlannedAction) {
   else startAction(planned, true);
 }
 
-/** Пройти в комнату: ближайшая к её середине клетка, до которой можно дойти. */
-function startWalkToRoom(index: number) {
+/** Пройти в комнату: ближайшая к её середине клетка, до которой можно дойти. Комната может быть и на другом этаже. */
+function startWalkToRoom(index: number, level: number) {
   const { world } = useWorldStore.getState();
-  const house = houseOf(world.room);
-  const room = house.rooms[index];
-  if (!room) return runNext();
-  const blocked = buildOccupancy(world.room, world.objects);
+  const view = levelView(world, level);
+  const house = view && houseOf(view.room);
+  const room = house?.rooms[index];
+  if (!view || !house || !room) return runNext();
+  const blocked = buildOccupancy(view.room, view.objects);
   const middle = { x: room.x + (room.w - 1) / 2, z: room.z + (room.h - 1) / 2 };
   const cells: GridPos[] = [];
   for (let z = room.z; z < room.z + room.h; z++) for (let x = room.x; x < room.x + room.w; x++) if (house.roomAt(x, z) === index) cells.push({ x, z });
   cells.sort((a, b) => Math.hypot(a.x - middle.x, a.z - middle.z) - Math.hypot(b.x - middle.x, b.z - middle.z));
+  const visible = characterLevel(world) === level && level === activeLevel(world);
   for (const goal of cells) {
     if (!isWalkable(blocked, goal)) continue;
-    const path = findPath(blocked, world.character.pos, goal);
-    if (!path) continue;
     // Уже там — поворачиваться и идти некуда.
-    const face = cellCenter(goal, world.room.size);
-    useCharacterStore.getState().walkForTask(path, goal, { objectId: '', action: 'visit', face });
+    const task = { objectId: '', action: 'visit' as const, face: cellCenter(goal, view.room.size) };
+    if (visible) {
+      const path = findPath(blocked, world.character.pos, goal);
+      if (!path) continue;
+      useCharacterStore.getState().walkForTask(path, goal, task);
+      return;
+    }
+    // Другой этаж (или персонаж не на открытом): по лестнице, невидимая часть пути — сразу.
+    const legs = planRoute(world, { level: characterLevel(world), pos: world.character.pos }, level, (from, occupancy) => {
+      const path = findPath(occupancy, from, goal);
+      return path && { cells: path, target: goal };
+    });
+    if (!legs) continue;
+    startRoute(legs, task);
     return;
   }
   runNext();
 }
 
-function startAction({ objectId, action, arg, room }: PlannedAction, byCharacter: boolean) {
-  if (room !== undefined) return startWalkToRoom(room);
+/** Предмет и этаж, на котором он стоит. */
+function findObject(id: string) {
+  for (const view of levelsOf(useWorldStore.getState().world)) {
+    const object = view.objects.find((o) => o.id === id);
+    if (object) return { object, view };
+  }
+  return null;
+}
+
+function startAction({ objectId, action, arg, room, level }: PlannedAction, byCharacter: boolean) {
   const { world } = useWorldStore.getState();
-  const object = world.objects.find((o) => o.id === objectId);
-  const def = object && CATALOG[object.defId];
-  if (!object || !def) return runNext();
+  if (room !== undefined) return startWalkToRoom(room, level ?? activeLevel(world));
+  const found = findObject(objectId);
+  const def = found && CATALOG[found.object.defId];
+  if (!found || !def) return runNext();
+  const { object, view } = found;
+  const open = view.level === activeLevel(world);
 
   // От первого лица вы стоите рядом с предметом — делаете сами, сразу.
-  if (!byCharacter && playerCanReach(object, world.room)) {
+  if (!byCharacter && open && playerCanReach(object, world.room)) {
     ACTIONS[action].apply(objectId, arg);
     return;
   }
 
+  const face = footprintCenter(object.pos, rotatedFootprint(def.footprint, object.rotation), view.room.size);
+  // Предмет не там, где персонаж (или их этаж не открыт): по лестнице и к предмету — невидимые куски пути сразу.
+  if (characterLevel(world) !== view.level || !open) {
+    const legs = planRoute(world, { level: characterLevel(world), pos: world.character.pos }, view.level, (from, occupancy) =>
+      planApproach(object, view.room.size, occupancy, from),
+    );
+    if (legs) {
+      startRoute(legs, { objectId, action, face, arg });
+      return;
+    }
+  }
+
   const blocked = buildOccupancy(world.room, world.objects);
-  const plan = planApproach(object, world.room.size, blocked, world.character.pos);
+  const plan = characterLevel(world) === view.level && open ? planApproach(object, world.room.size, blocked, world.character.pos) : null;
   if (!plan) {
     ACTIONS[action].apply(objectId, arg);
     if (action !== 'visit' && action !== 'leave') useInteractionStore.getState().notify('Персонажу не подойти — сделано без него');
     return runNext();
   }
-  const face = footprintCenter(object.pos, rotatedFootprint(def.footprint, object.rotation), world.room.size);
   useCharacterStore.getState().walkForTask(plan.cells, plan.target, { objectId, action, face, arg });
 }
 
@@ -257,7 +294,7 @@ export function completeTask() {
   completing = true;
   useCharacterStore.getState().cancelTask();
   completing = false;
-  if (useWorldStore.getState().world.objects.some((o) => o.id === task.objectId)) ACTIONS[task.action].apply(task.objectId, task.arg);
+  if (allObjects(useWorldStore.getState().world).some((o) => o.id === task.objectId)) ACTIONS[task.action].apply(task.objectId, task.arg);
   runNext();
 }
 

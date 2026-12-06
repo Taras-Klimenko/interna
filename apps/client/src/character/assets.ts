@@ -8,7 +8,8 @@ export const BODY_URL: Record<BodyType, string> = {
   female: `${BASE}/body-female.glb`,
 };
 
-export const ANIMATION_URLS = [`${BASE}/animations-ual1.glb`, `${BASE}/animations-ual2.glb`];
+// Лестница — анимации Mixamo, перенесённые на этот скелет (`pnpm assets:stairs`).
+export const ANIMATION_URLS = [`${BASE}/animations-ual1.glb`, `${BASE}/animations-ual2.glb`, `${BASE}/animations-stairs.glb`];
 
 export const HAIR_OPTIONS = [
   { id: 'Hair_Long', label: 'Длинные' },

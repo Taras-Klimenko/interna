@@ -4,7 +4,7 @@ import type { GridPos, GridSize, Rotation, RoomConfig, RoomLayout, RoomShape } f
  * План дома: какие клетки — пол (прямоугольник size минус вырез shape) и на какие комнаты он поделён (layout).
  * Всё остальное — стены, двери, контур пола, где можно ходить и что на какой стене висит — вычисляется отсюда, а не хранится.
  */
-export type RoomPlan = Pick<RoomConfig, 'size' | 'shape' | 'layout' | 'custom'>;
+export type RoomPlan = Pick<RoomConfig, 'size' | 'shape' | 'layout' | 'custom' | 'stairs'>;
 
 /** Стороны дома в клетках (клетка — полметра): от 3 до 12 метров. */
 export const MIN_SIDE = 6;
@@ -189,8 +189,12 @@ export interface House {
   /** Проём ли двери между соседними клетками. */
   openingBetween: (ax: number, az: number, bx: number, bz: number) => boolean;
   doors: Door[];
-  /** Клетки у проёмов: мебель сюда не ставится, иначе не пройти. */
+  /** Клетки у проёмов и лестниц: мебель сюда не ставится, иначе не пройти. */
   atDoor: (x: number, z: number) => boolean;
+  /** Проём над лестницей с этажа ниже. */
+  wellAt: (x: number, z: number) => boolean;
+  /** Из этой клетки площадки — прямо в проём (там перил нет). */
+  openToWell: (ax: number, az: number, bx: number, bz: number) => boolean;
   innerLines: InnerLine[];
   /** Габариты комнат (у комнаты с вырезом — вместе с ним) и сколько в них клеток. */
   rooms: { x: number; z: number; w: number; h: number; cells: number }[];
@@ -200,16 +204,17 @@ export interface House {
 const houses = new Map<string, House>();
 const HOUSE_CACHE = 64;
 
-const planKey = ({ size, shape, layout, custom }: RoomPlan) =>
-  custom?.id ??
-  `${size.w}x${size.h}|${shape ? `${shape.kind}${shape.turn}:${shape.cutW}:${shape.cutH}` : ''}|${layout ? `${layout.kind}:${layout.a}:${layout.b}:${layout.doors ? JSON.stringify(layout.doors) : ''}` : ''}`;
+const planKey = ({ size, shape, layout, custom, stairs }: RoomPlan) =>
+  (stairs ? `${JSON.stringify(stairs)}|` : '') +
+  (custom?.id ??
+  `${size.w}x${size.h}|${shape ? `${shape.kind}${shape.turn}:${shape.cutW}:${shape.cutH}` : ''}|${layout ? `${layout.kind}:${layout.a}:${layout.b}:${layout.doors ? JSON.stringify(layout.doors) : ''}` : ''}`);
 
 export function houseOf(plan: RoomPlan): House {
   const key = planKey(plan);
   let house = houses.get(key);
   if (!house) {
     // Копия: план мог прийти черновиком стора (immer), который скоро станет недоступен.
-    house = buildHouse(JSON.parse(JSON.stringify({ size: plan.size, shape: plan.shape, layout: plan.layout, custom: plan.custom })) as RoomPlan);
+    house = buildHouse(JSON.parse(JSON.stringify({ size: plan.size, shape: plan.shape, layout: plan.layout, custom: plan.custom, stairs: plan.stairs })) as RoomPlan);
     if (houses.size >= HOUSE_CACHE) houses.delete(houses.keys().next().value!);
     houses.set(key, house);
   }
@@ -246,6 +251,27 @@ function buildHouse(plan: RoomPlan): House {
       const letter = custom ? (custom.cells[z]?.[x] ?? '.') : '';
       if (letter === '.') continue;
       grid[z * size.w + x] = custom ? letter.charCodeAt(0) - 97 : layout ? roomIndex(layout, x, z) : 0;
+    }
+  }
+  // Проёмы над лестницами снизу — не пол; из площадки в проём перил нет: там спускаются.
+  const wells = new Set<string>();
+  const openToWell = new Set<string>();
+  for (const well of plan.stairs?.wells ?? []) {
+    for (let z = well.z; z < well.z + well.h; z++) {
+      for (let x = well.x; x < well.x + well.w; x++) {
+        if (x < 0 || z < 0 || x >= size.w || z >= size.h) continue;
+        grid[z * size.w + x] = -1;
+        wells.add(`${x}:${z}`);
+      }
+    }
+    const { landing } = well;
+    for (let z = landing.z; z < landing.z + landing.h; z++) {
+      for (let x = landing.x; x < landing.x + landing.w; x++) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const [wx, wz] = [x + dx, z + dz];
+          if (wx >= well.x && wz >= well.z && wx < well.x + well.w && wz < well.z + well.h) openToWell.add(`${x}:${z}>${wx}:${wz}`);
+        }
+      }
     }
   }
   const roomAt = (x: number, z: number) => (x < 0 || z < 0 || x >= size.w || z >= size.h ? -1 : grid[z * size.w + x]!);
@@ -325,7 +351,23 @@ function buildHouse(plan: RoomPlan): House {
     }
   }
 
-  return { plan, isFloor, roomAt, wallBetween, openingBetween, doors, atDoor: (x, z) => nearDoor.has(`${x}:${z}`), innerLines, rooms };
+  // Входы к лестницам и площадки над ними держим свободными, как проходы у дверей.
+  for (const rect of [...(plan.stairs?.entries ?? []), ...(plan.stairs?.wells ?? []).map((well) => well.landing)]) {
+    for (let z = rect.z; z < rect.z + rect.h; z++) for (let x = rect.x; x < rect.x + rect.w; x++) nearDoor.add(`${x}:${z}`);
+  }
+  return {
+    plan,
+    isFloor,
+    roomAt,
+    wallBetween,
+    openingBetween,
+    doors,
+    atDoor: (x, z) => nearDoor.has(`${x}:${z}`),
+    wellAt: (x, z) => wells.has(`${x}:${z}`),
+    openToWell: (ax, az, bx, bz) => openToWell.has(`${ax}:${az}>${bx}:${bz}`),
+    innerLines,
+    rooms,
+  };
 }
 
 /** Двери: по одной на пару, пока все комнаты не соединены. Сначала — пары из планировки, потом любые соседние. */
@@ -392,9 +434,11 @@ const BEHIND: Record<Rotation, GridPos> = {
 };
 
 /** Какая стена за спиной у предмета в этой клетке с таким поворотом: внешняя, между комнатами или никакой. */
-export function wallBehind(house: House, x: number, z: number, rotation: Rotation): 'outer' | 'inner' | null {
+export function wallBehind(house: House, x: number, z: number, rotation: Rotation): 'outer' | 'inner' | 'railing' | null {
   if (!house.isFloor(x, z)) return null;
   const behind = BEHIND[rotation];
+  // За клеткой — проём над лестницей: перила, а со стороны площадки — ничего.
+  if (house.wellAt(x + behind.x, z + behind.z)) return house.openToWell(x, z, x + behind.x, z + behind.z) ? null : 'railing';
   if (!house.isFloor(x + behind.x, z + behind.z)) return 'outer';
   return house.wallBetween(x, z, x + behind.x, z + behind.z) ? 'inner' : null;
 }
@@ -416,7 +460,8 @@ function coversFloor(house: House, x: number, z: number, rotation: Rotation) {
 /** Сторона стены за спиной у предмета в этой клетке — что о ней нужно, чтобы понять, видна ли она (scene/wallView). */
 export function wallSideAt(house: House, x: number, z: number, rotation: Rotation) {
   const other = roomBehind(house, x, z, rotation);
-  return { rotation, room: house.roomAt(x, z), other, covers: other < 0 && coversFloor(house, x, z, rotation) };
+  const railing = house.wellAt(x + BEHIND[rotation].x, z + BEHIND[rotation].z);
+  return { rotation, room: house.roomAt(x, z), other, railing, covers: other < 0 && !railing && coversFloor(house, x, z, rotation) };
 }
 
 /** Прямой кусок стены: одна её сторона, обращённая в комнату room. */
@@ -433,6 +478,8 @@ export interface WallSegment {
   other: number;
   /** Внешняя стена, за которой — другая часть дома (углубление, дворик): стоя, она её загораживает. */
   covers: boolean;
+  /** Перила вокруг проёма над лестницей, а не стена. */
+  railing: boolean;
   /**
    * Что на концах. Угол комнаты выступает наружу (outer) или внутрь (inner) — там стены подгоняются друг к другу;
    * flat — стена продолжается (другая комната, проём) или упирается в другую.
@@ -470,7 +517,7 @@ export function wallSegments(plan: RoomPlan): WallSegment[] {
       plan,
       rotation,
       (x, z) => (wallBehind(house, x, z, rotation) ? wallSideAt(house, x, z, rotation) : null),
-      (a, b) => a.room === b.room && a.other === b.other && a.covers === b.covers,
+      (a, b) => a.room === b.room && a.other === b.other && a.covers === b.covers && a.railing === b.railing,
     ).map(({ row, from, to, mark }) => {
       /** Что за концом: last — крайняя клетка стены, next — следующая за ней. */
       const endAt = (lastIndex: number, nextIndex: number): WallEnd => {
@@ -481,7 +528,7 @@ export function wallSegments(plan: RoomPlan): WallSegment[] {
         if (mark.other < 0) {
           if (!floor) return 'outer';
           // Стена идёт дальше — уже другой комнаты; иначе за ней пол: угол у выреза.
-          return wallBehind(house, next.x, next.z, rotation) === 'outer' ? 'flat' : 'inner';
+          return wallBehind(house, next.x, next.z, rotation) === (mark.railing ? 'railing' : 'outer') ? 'flat' : 'inner';
         }
         // Стена между комнатами: упёрлась во внешнюю — просто до неё; в другую такую же — угол комнаты.
         if (!floor) return 'flat';
@@ -520,6 +567,7 @@ export function doorSegments(plan: RoomPlan): WallSegment[] {
         room: house.roomAt(cell.x, cell.z),
         other: roomBehind(house, cell.x, cell.z, rotation),
         covers: false,
+        railing: false,
         start: 'flat' as const,
         end: 'flat' as const,
       };

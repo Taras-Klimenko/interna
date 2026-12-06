@@ -30,9 +30,21 @@ export const ChatContext = z.object({
   together: z.boolean().default(true),
   /** Комнаты дома, если их несколько, и в какой из них персонаж. */
   rooms: list(
-    z.object({ id: z.string().regex(/^r\d{1,2}$/), name: text(30), width: z.number().min(0).max(100), depth: z.number().min(0).max(100) }),
-    12,
+    z.object({
+      /** r0… на первом этаже, f1r0… выше. */
+      id: z.string().regex(/^(f\d)?r\d{1,2}$/),
+      name: text(30),
+      /** Этаж (с 1), если их несколько. */
+      floor: z.number().int().min(1).max(9).optional(),
+      width: z.number().min(0).max(100),
+      depth: z.number().min(0).max(100),
+    }),
+    36,
   ).default([]),
+  /** Этажи, если их несколько: сколько, на каком персонаж и какой открыт у хозяина (с 1). */
+  floors: z
+    .object({ count: z.number().int().min(2).max(9), character: z.number().int().min(1).max(9), open: z.number().int().min(1).max(9) })
+    .optional(),
   characterRoom: text(30).optional(),
   objects: list(
     z.object({
@@ -40,6 +52,8 @@ export const ChatContext = z.object({
       name: text(60),
       /** В какой комнате стоит (если комнат несколько). */
       room: text(30).optional(),
+      /** На каком этаже (с 1), если их несколько. */
+      floor: z.number().int().min(1).max(9).optional(),
       state: text(160).optional(),
       /** Что с предметом можно сделать: от этого зависят инструменты модели. */
       can: list(z.enum(['light', 'water', 'music', 'books']), 4).default([]),
@@ -48,7 +62,7 @@ export const ChatContext = z.object({
       /** Названия треков колонки (для music). */
       tracks: list(text(200), 100).default([]),
     }),
-    80,
+    150,
   ),
   books: list(
     z.object({

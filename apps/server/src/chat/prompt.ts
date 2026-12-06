@@ -74,13 +74,21 @@ export function describeRoom(context: ChatContext): string {
       : [
           `Сейчас в комнате ${time}.`,
           context.ownerInside
-            ? 'Хозяин сейчас ходит по комнате рядом с тобой.'
+            ? context.floors && context.floors.open !== context.floors.character
+              ? `Хозяин сейчас ходит по дому, по ${context.floors.open} этажу — не там, где ты.`
+              : 'Хозяин сейчас ходит по комнате рядом с тобой.'
             : 'Хозяин смотрит на комнату со стороны, как на кукольный домик.',
         ];
 
   if (context.place === 'room' && context.room) {
     const { width, depth, area, shape } = context.room;
-    if (context.rooms.length > 1) {
+    if (context.floors) {
+      const { count, character, open } = context.floors;
+      lines.push(
+        `Дом в ${count} этажа, между ними лестница: по ней можно ходить с этажа на этаж. Ты сейчас на ${character} этаже${context.characterRoom && context.characterRoom !== `${character} этаж` ? `, в комнате «${context.characterRoom}»` : ''}.${context.ownerInside ? '' : ` Хозяин сейчас смотрит на ${open} этаж${open === character ? ' — тот, где ты' : ''}.`}`,
+      );
+      lines.push(`Комнаты: ${context.rooms.map((item) => `«${item.name}»${item.name === `${item.floor} этаж` ? '' : ` (${item.floor} этаж)`} ${item.width} × ${item.depth} м`).join(', ')}.`);
+    } else if (context.rooms.length > 1) {
       lines.push(`В доме ${context.rooms.length} комнаты, они соединены дверями: ${context.rooms.map((item) => `«${item.name}» ${item.width} × ${item.depth} м`).join(', ')}.`);
       if (context.characterRoom) lines.push(`Ты сейчас в комнате «${context.characterRoom}».`);
     } else {
@@ -90,7 +98,10 @@ export function describeRoom(context: ChatContext): string {
 
   if (context.objects.length > 0) {
     lines.push(context.rooms.length > 1 ? 'Предметы в доме:' : 'Предметы в комнате:');
-    for (const object of context.objects) lines.push(`- ${object.name} [${object.id}]${object.room ? ` (${object.room})` : ''}${object.state ? `: ${object.state}` : ''}`);
+    for (const object of context.objects) {
+      const where = [object.floor && `${object.floor} этаж`, object.room !== undefined && object.room !== `${object.floor} этаж` ? object.room : undefined].filter(Boolean).join(', ');
+      lines.push(`- ${object.name} [${object.id}]${where ? ` (${where})` : ''}${object.state ? `: ${object.state}` : ''}`);
+    }
   }
 
   if (context.books.length > 0) {

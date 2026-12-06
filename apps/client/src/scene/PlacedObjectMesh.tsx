@@ -13,10 +13,12 @@ import { SpeakerModel } from './SpeakerModel';
 import { PhotoFrame } from './PhotoFrame';
 import { WindowModel } from './WindowModel';
 import { EntranceModel } from './EntranceModel';
+import { StairsModel } from './StairsModel';
 import { entranceWall } from '../field/home';
 import { useMusicStore } from '../audio/player';
 import { footprintCenter, rotatedFootprint, rotationToRadians, worldToCell } from './grid';
 import { setCameraRotateLock } from './CameraRig';
+import { activeOffset, useLevelActive } from './levels';
 import { facingOf, isFlat } from '../editor/placement';
 import { INNER_WALL, houseOf, wallBehind, wallSideAt, type RoomPlan } from './roomPlan';
 
@@ -63,6 +65,8 @@ interface Props {
 export function PlacedObjectMesh({ object, room, variant = 'normal', valid = true }: Props) {
   const editing = useEditorStore((s) => s.active);
   const building = useEditorStore((s) => s.buildTool !== null);
+  // Вещи нижних этажей — для вида: их не выбрать и не передвинуть.
+  const active = useLevelActive();
   const selectedInEditor = useEditorStore((s) => s.selectedId === object.id);
   const selectedInRoom = useInteractionStore((s) => s.selectedId === object.id);
   const selected = variant === 'normal' && (editing ? selectedInEditor : selectedInRoom);
@@ -106,7 +110,8 @@ export function PlacedObjectMesh({ object, room, variant = 'normal', valid = tru
     const editor = useEditorStore.getState();
     if (editor.draft) return;
     e.stopPropagation();
-    const cell = worldToCell(e.point.x, e.point.z, roomSize) ?? object.pos;
+    const local = activeOffset();
+    const cell = worldToCell(e.point.x - local.x, e.point.z - local.z, roomSize) ?? object.pos;
     editor.select(object.id);
     editor.setGrab({ id: object.id, cell, clientX: e.nativeEvent.clientX, clientY: e.nativeEvent.clientY });
     // Камера иначе начнёт вращаться тем же движением.
@@ -120,8 +125,8 @@ export function PlacedObjectMesh({ object, room, variant = 'normal', valid = tru
     useInteractionStore.getState().select(object.id);
   };
 
-  const draggable = editing && !building && !ghost;
-  const clickable = !editing && !ghost && hasInteractions(def);
+  const draggable = active && editing && !building && !ghost;
+  const clickable = active && !editing && !ghost && hasInteractions(def);
   const cursor = draggable ? 'grab' : clickable ? 'pointer' : null;
   const details = MODEL_DETAILS[def.id];
   const shelves = details?.shelves;
@@ -143,6 +148,8 @@ export function PlacedObjectMesh({ object, room, variant = 'normal', valid = tru
           <PhotoFrame def={def} look={look} photo={object.state.display?.photo} side={side} />
         ) : details?.procedural === 'window' ? (
           <WindowModel def={def} look={look} side={side} />
+        ) : details?.procedural === 'stairs' ? (
+          <StairsModel def={def} look={look} />
         ) : details?.procedural === 'entrance' ? (
           <EntranceModel def={def} look={look} side={side} wall={entranceWall(object, roomSize)} />
         ) : def.model ? (

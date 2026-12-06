@@ -179,7 +179,7 @@ export function buildTools(context: ChatContext, options: ToolOptions = {}): Cha
     const Args = z.object({ room: ids(context.rooms) });
     tools.push({
       name: 'go_to_room',
-      description: `Пройти в другую комнату дома: ${context.rooms.map((room) => `${room.id} — «${room.name}»`).join(', ')}.`,
+      description: `Пройти в другую комнату дома${context.floors ? ' (на другой этаж — по лестнице)' : ''}: ${context.rooms.map((room) => `${room.id} — «${room.name}»${room.floor && room.name !== `${room.floor} этаж` ? ` (${room.floor} этаж)` : ''}`).join(', ')}.`,
       parameters: schema({ room: idOf(context.rooms) }, ['room']),
       run: (args) => {
         const parsed = Args.safeParse(args);

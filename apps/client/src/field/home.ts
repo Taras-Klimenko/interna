@@ -1,20 +1,20 @@
-import { CELL_SIZE, type PlacedObject, type Rotation, type RoomConfig } from '@interna/shared';
+import { CELL_SIZE, type PlacedObject, type RoomConfig } from '@interna/shared';
 import { CATALOG } from '../catalog/catalog';
 import { facingOf } from '../editor/placement';
 import { roomDimensions } from '../scene/grid';
-import { houseOf, wallCell, wallSegments } from '../scene/roomPlan';
-import { useWorldStore } from '../store/worldStore';
 import type { Biome } from '../store/uiStore';
 
-/** Где на прогулке стоит ваш дом: середина входной двери и куда она смотрит (единичный вектор). */
+/**
+ * Дом — это хаб: из него выходят в разные места, а снаружи от него видна только входная дверь,
+ * которая стоит посреди поля или на берегу. Здесь — где она стоит и как с ней сталкиваются.
+ */
+
+/** Где на прогулке стоит дверь домой: её середина и куда она смотрит (единичный вектор). */
 export interface HomeSpot {
   x: number;
   z: number;
   out: { x: number; z: number };
 }
-
-/** Толщина внешних стен дома снаружи. */
-export const OUTER_WALL = 0.12;
 
 /** Входная дверь в комнате (первая, если их несколько). */
 export function findEntrance(objects: PlacedObject[]) {
@@ -32,77 +32,20 @@ export function entranceWall(entrance: Pick<PlacedObject, 'pos' | 'rotation'>, s
   return { x, z, inward, rotation };
 }
 
-/** Где у дома вход, если дверь ещё не поставили: середина самой длинной внешней стены. */
-function defaultEntrance(room: RoomConfig): Pick<PlacedObject, 'pos' | 'rotation'> {
-  const outer = wallSegments(room).filter((segment) => segment.other < 0 && segment.to - segment.from >= 2);
-  const longest = outer.sort((a, b) => b.to - b.from - (a.to - a.from))[0];
-  if (!longest) return { pos: { x: 0, z: 0 }, rotation: 0 as Rotation };
-  return { pos: wallCell(longest, Math.floor((longest.from + longest.to) / 2) - 1), rotation: longest.rotation };
-}
+/** Размер двери на прогулке: ширина с наличником и толщина рамы. */
+export const PORTAL = { width: 1.3, depth: 0.32 };
 
-/** Как дом стоит на прогулке: поворот и сдвиг из координат комнаты, и где на нём дверь. */
-export interface HomeFrame {
-  spot: HomeSpot;
-  /** Поворот вокруг вертикали. */
-  angle: number;
-  /** Куда попадает середина комнаты. */
-  x: number;
-  z: number;
-  /** Дверь в координатах комнаты. */
-  door: { x: number; z: number; inward: { x: number; z: number } };
-}
-
-let cached: { room: RoomConfig; objects: PlacedObject[]; spot: HomeSpot; frame: HomeFrame } | null = null;
-
-export function homeFrame(spot: HomeSpot): HomeFrame {
-  const { room, objects } = useWorldStore.getState().world;
-  if (cached && cached.room === room && cached.objects === objects && cached.spot === spot) return cached.frame;
-  const door = entranceWall(findEntrance(objects) ?? defaultEntrance(room), room.size);
-  // Дверь смотрит наружу против inward; поворачиваем дом так, чтобы наружу — это spot.out.
-  const angle = Math.atan2(spot.out.x, spot.out.z) - Math.atan2(-door.inward.x, -door.inward.z);
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  const frame: HomeFrame = { spot, angle, x: spot.x - (door.x * cos + door.z * sin), z: spot.z - (-door.x * sin + door.z * cos), door };
-  cached = { room, objects, spot, frame };
-  return frame;
-}
-
-/** Дальше этого от двери дом точно не достаёт. */
-const HOME_REACH = 19;
-
-/** Точка внутри дома (с его стенами и вашим радиусом) — туда на прогулке не пройти. */
-export function insideHome(spot: HomeSpot, x: number, z: number, radius: number) {
-  if (Math.hypot(x - spot.x, z - spot.z) > HOME_REACH) return false;
-  const frame = homeFrame(spot);
-  const dx = x - frame.x;
-  const dz = z - frame.z;
-  const cos = Math.cos(frame.angle);
-  const sin = Math.sin(frame.angle);
-  const { room } = useWorldStore.getState().world;
-  const { width, depth } = roomDimensions(room.size);
-  const { isFloor } = houseOf(room);
-  const u = dx * cos - dz * sin + width / 2;
-  const v = dx * sin + dz * cos + depth / 2;
-  const r = radius + OUTER_WALL;
-  for (let cz = Math.floor((v - r) / CELL_SIZE); cz <= Math.floor((v + r) / CELL_SIZE); cz++) {
-    for (let cx = Math.floor((u - r) / CELL_SIZE); cx <= Math.floor((u + r) / CELL_SIZE); cx++) {
-      if (!isFloor(cx, cz)) continue;
-      const nx = Math.min(Math.max(u, cx * CELL_SIZE), (cx + 1) * CELL_SIZE);
-      const nz = Math.min(Math.max(v, cz * CELL_SIZE), (cz + 1) * CELL_SIZE);
-      if (Math.hypot(u - nx, v - nz) < r) return true;
-    }
-  }
-  return false;
-}
-
-/** Вы у двери дома: сколько до неё в сторону и наружу (метры). */
+/** Вы у двери: сколько до неё в сторону и сколько перед ней (метры; меньше нуля — за ней). */
 export function atDoor(spot: HomeSpot, x: number, z: number) {
   const dx = x - spot.x;
   const dz = z - spot.z;
   return { aside: Math.abs(dx * spot.out.z - dz * spot.out.x), ahead: dx * spot.out.x + dz * spot.out.z };
 }
 
-/** Середина дома по умолчанию — за дверью; вокруг неё на прогулке ровно и ничего не растёт. */
-export const homeCenter = (spot: HomeSpot, behind = 6) => ({ x: spot.x - spot.out.x * behind, z: spot.z - spot.out.z * behind });
+/** Сквозь дверь не пройти (и за неё тоже — там рама и обратная сторона створок). */
+export function insideDoor(spot: HomeSpot, x: number, z: number, radius: number) {
+  const { aside, ahead } = atDoor(spot, x, z);
+  return aside < PORTAL.width / 2 + radius && ahead < radius && ahead > -PORTAL.depth - radius;
+}
 
 export const HOME_BIOMES: Biome[] = ['meadow', 'beach'];

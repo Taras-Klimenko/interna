@@ -4,12 +4,13 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
   MathUtils,
-  ShapeGeometry,
+  Path,
+  ExtrudeGeometry,
+  Vector2,
   type Group,
-  type MeshStandardMaterial,
+  MeshStandardMaterial,
 } from 'three';
 import { CELL_SIZE, WALL_HEIGHT, type GridSize } from '@interna/shared';
-import { useWorldStore } from '../store/worldStore';
 import { useUiStore } from '../store/uiStore';
 import { useEditorStore } from '../store/editorStore';
 import { facingOf } from '../editor/placement';
@@ -29,6 +30,8 @@ import {
   type WallSegment,
 } from './roomPlan';
 import { isWallLowered } from './wallView';
+import { SLAB, useLevelActive } from './levels';
+import type { RoomConfig } from '@interna/shared';
 import { planShape, slabGeometry } from './planGeometry';
 import { DoorLeaves } from './DoorLeaves';
 import { liveLighting } from './DayLight';
@@ -59,20 +62,28 @@ function useTiled(style: SurfaceStyle, repeatX: number, repeatY: number) {
   return texture;
 }
 
-export function Room() {
-  const plan = useWorldStore((s) => s.world.room);
+/** Этаж дома. Открытый — с сеткой, прячущимися стенами и потолком изнутри; нижние — целиком, для вида. */
+export function Room({ plan, level }: { plan: RoomConfig; level: number }) {
+  const active = useLevelActive();
   const { size, shape, layout, custom } = plan;
   const floor = floorStyle(roomSurfaces(plan, 0).floor);
   // В режиме расстановки сетка видна всегда.
   const gridToggled = useUiStore((s) => s.showGrid);
   const editing = useEditorStore((s) => s.active);
   const firstPerson = useUiStore((s) => s.firstPerson);
-  const showGrid = (gridToggled || editing) && !firstPerson;
+  const showGrid = (gridToggled || editing) && !firstPerson && active;
   // Координаты текстуры у выдавленной плиты — в метрах.
   const floorMap = useTiled(floor, 1 / floor.tile, 1 / floor.tile);
+  // Перекрытие: сверху пол, по краям (у проёма лестницы, у навеса) — штукатурка, а не растянутая плитка.
+  // Материалы массивом по группам ExtrudeGeometry: 0 — верх и низ, 1 — бока.
+  const slabMaterials = useMemo(
+    () => (level === 0 ? null : [new MeshStandardMaterial({ map: floorMap, roughness: 0.75 }), new MeshStandardMaterial({ color: SLAB_EDGE, roughness: 0.95 })]),
+    [floorMap, level],
+  );
+  useEffect(() => () => slabMaterials?.forEach((material) => material.dispose()), [slabMaterials]);
 
   const geometry = useMemo(() => {
-    const outline: RoomPlan = { size, shape, layout, custom };
+    const outline: RoomPlan = { size, shape, layout, custom, stairs: plan.stairs };
     const house = houseOf(outline);
     const openings = doorSegments(outline);
     return {
@@ -80,16 +91,16 @@ export function Room() {
       doors: house.doors.map((door, i) => ({ door, side: openings[i * 2]! })),
       openings,
       rooms: house.rooms.length,
-      // Подставка диорамы и пол: под стенами тоже. Верхняя грань пола на y = 0.
-      base: slabGeometry(outline, WALL_THICKNESS + 0.1, BASE_HEIGHT, -FLOOR_THICKNESS),
-      floor: slabGeometry(outline, WALL_THICKNESS, FLOOR_THICKNESS, 0),
-      ceiling: new ShapeGeometry(planShape(outline, WALL_THICKNESS, -1)).rotateX(Math.PI / 2),
+      // Подставка диорамы — только под первым этажом; у верхних пол — это перекрытие над нижним. Верхняя грань пола на y = 0.
+      base: level === 0 ? slabGeometry(outline, WALL_THICKNESS + 0.1, BASE_HEIGHT, -FLOOR_THICKNESS) : null,
+      floor: slabGeometry(outline, WALL_THICKNESS, level === 0 ? FLOOR_THICKNESS : SLAB, 0),
+      ceiling: ceilingGeometry(outline, plan.stairs?.openings ?? []),
       walls: wallSegments(outline),
     };
-  }, [size, shape, layout, custom]);
+  }, [size, shape, layout, custom, level, plan.stairs]);
   useEffect(
     () => () => {
-      geometry.base.dispose();
+      geometry.base?.dispose();
       geometry.floor.dispose();
       geometry.ceiling.dispose();
     },
@@ -98,12 +109,18 @@ export function Room() {
 
   return (
     <group>
-      <mesh geometry={geometry.base} receiveShadow>
-        <meshStandardMaterial color={COLORS.base} roughness={0.9} />
-      </mesh>
-      <mesh geometry={geometry.floor} receiveShadow>
-        <meshStandardMaterial map={floorMap} roughness={0.75} />
-      </mesh>
+      {geometry.base && (
+        <mesh geometry={geometry.base} receiveShadow>
+          <meshStandardMaterial color={COLORS.base} roughness={0.9} />
+        </mesh>
+      )}
+      {slabMaterials ? (
+        <mesh geometry={geometry.floor} material={slabMaterials} receiveShadow castShadow />
+      ) : (
+        <mesh geometry={geometry.floor} receiveShadow>
+          <meshStandardMaterial map={floorMap} roughness={0.75} />
+        </mesh>
+      )}
 
       {/* Первая комната — на общей плите, остальные — со своим полом поверх неё. */}
       {Array.from({ length: geometry.rooms - 1 }, (_, i) => (
@@ -113,7 +130,7 @@ export function Room() {
       {showGrid && <FloorGrid plan={geometry.outline} />}
 
       {/* Потолок нужен только изнутри: в диораме комната открыта сверху. */}
-      {firstPerson && <Ceiling geometry={geometry.ceiling} />}
+      {firstPerson && active && <Ceiling geometry={geometry.ceiling} />}
 
       {geometry.walls.map((segment) => (
         <Wall key={`${segment.rotation}:${segment.row}:${segment.from}:${segment.to}:${segment.room}:${segment.other}`} segment={segment} size={size} style={wallStyle(roomSurfaces(plan, segment.room).wall)} />
@@ -186,11 +203,13 @@ const CASING = { width: 0.07, depth: 0.05, color: '#7a573f' };
  */
 function Wall({ segment, size, style, lintel = false }: { segment: WallSegment; size: GridSize; style: SurfaceStyle; lintel?: boolean }) {
   const ref = useRef<Group>(null);
+  const active = useLevelActive();
   const { rotation } = segment;
   const inward = facingOf(rotation);
   const alongX = rotation === 0 || rotation === 180;
   const inner = segment.other >= 0;
-  const thickness = inner ? INNER_WALL / 2 : WALL_THICKNESS;
+  const railing = segment.railing;
+  const thickness = inner ? INNER_WALL / 2 : railing ? RAILING.thickness : WALL_THICKNESS;
 
   // Углы: в одних стена вдоль x продлевается на толщину, в других стена вдоль z укорачивается — без щелей и наложений.
   const trim = (end: WallEnd) => {
@@ -207,13 +226,14 @@ function Wall({ segment, size, style, lintel = false }: { segment: WallSegment; 
   const line = wallLine(segment) * CELL_SIZE - (alongX ? depth : width) / 2;
   const across = line + (alongX ? inward.z : inward.x) * (thickness / 2) * (inner ? 1 : -1);
   const bottom = lintel ? DOOR_HEIGHT : 0;
-  const height = WALL_HEIGHT - bottom;
+  const height = railing ? RAILING.height : WALL_HEIGHT - bottom;
   const map = useTiled(style, length / style.tile, height / style.tile);
 
   useFrame(({ camera }, delta) => {
     const group = ref.current;
     if (!group) return;
-    const target = isWallLowered(camera.position, segment) ? CUTAWAY_HEIGHT / WALL_HEIGHT : 1;
+    // Перила низкие — не загораживают, их не опускаем.
+    const target = active && !railing && isWallLowered(camera.position, segment) ? CUTAWAY_HEIGHT / WALL_HEIGHT : 1;
     group.scale.y = MathUtils.damp(group.scale.y, target, 10, delta);
     // Перемычка над дверью у опущенной стены висела бы порогом поперёк прохода.
     if (lintel) group.visible = group.scale.y > 0.5;
@@ -222,10 +242,41 @@ function Wall({ segment, size, style, lintel = false }: { segment: WallSegment; 
   const middle = (start + end) / 2;
   return (
     <group ref={ref} position={alongX ? [middle, 0, across] : [across, 0, middle]}>
-      <mesh position={[0, bottom + height / 2, 0]} receiveShadow raycast={() => null}>
-        <boxGeometry args={alongX ? [length, height, thickness] : [thickness, height, length]} />
-        <meshStandardMaterial map={map} roughness={0.95} />
+      {railing ? (
+        <Railing length={length} alongX={alongX} />
+      ) : (
+        <mesh position={[0, bottom + height / 2, 0]} receiveShadow raycast={() => null}>
+          <boxGeometry args={alongX ? [length, height, thickness] : [thickness, height, length]} />
+          <meshStandardMaterial map={map} roughness={0.95} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+/** Перила: поручень сверху, планка внизу и балясины между ними — сквозь них видно проём. */
+function Railing({ length, alongX }: { length: number; alongX: boolean }) {
+  const { height, thickness, color } = RAILING;
+  const count = Math.max(2, Math.round(length / RAILING.spacing) + 1);
+  const box = (long: number, tall: number, wide: number): [number, number, number] => (alongX ? [long, tall, wide] : [wide, tall, long]);
+  const at = (along: number, y: number): [number, number, number] => (alongX ? [along, y, 0] : [0, y, along]);
+  const balusters = Array.from({ length: count }, (_, i) => -length / 2 + thickness / 2 + ((length - thickness) * i) / (count - 1));
+  return (
+    <group>
+      <mesh position={at(0, height - 0.025)} castShadow receiveShadow raycast={() => null}>
+        <boxGeometry args={box(length, 0.05, thickness * 1.4)} />
+        <meshStandardMaterial color={color} roughness={0.6} />
       </mesh>
+      <mesh position={at(0, 0.04)} receiveShadow raycast={() => null}>
+        <boxGeometry args={box(length, 0.04, thickness)} />
+        <meshStandardMaterial color={color} roughness={0.7} />
+      </mesh>
+      {balusters.map((along, i) => (
+        <mesh key={i} position={at(along, height / 2)} castShadow raycast={() => null}>
+          <boxGeometry args={box(0.035, height - 0.05, 0.035)} />
+          <meshStandardMaterial color={color} roughness={0.7} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -234,6 +285,7 @@ function Wall({ segment, size, style, lintel = false }: { segment: WallSegment; 
 function DoorCasing({ door, size, side, leaves }: { door: Door; size: GridSize; side: WallSegment; leaves: boolean }) {
   const ref = useRef<Group>(null);
   const leafGroup = useRef<Group>(null);
+  const active = useLevelActive();
   const { width, depth } = roomDimensions(size);
   const span = DOOR_WIDTH * CELL_SIZE;
   const along = door.at * CELL_SIZE + span / 2 - (door.alongX ? width : depth) / 2;
@@ -243,7 +295,7 @@ function DoorCasing({ door, size, side, leaves }: { door: Door; size: GridSize; 
   useFrame(({ camera }, delta) => {
     const group = ref.current;
     if (!group) return;
-    const target = isWallLowered(camera.position, side) ? CUTAWAY_HEIGHT / DOOR_HEIGHT : 1;
+    const target = active && isWallLowered(camera.position, side) ? CUTAWAY_HEIGHT / DOOR_HEIGHT : 1;
     group.scale.y = MathUtils.damp(group.scale.y, target, 10, delta);
     const top = group.children[2];
     if (top) top.visible = group.scale.y > 0.5;
@@ -277,6 +329,30 @@ function DoorCasing({ door, size, side, leaves }: { door: Door; size: GridSize; 
     </group>
   );
 }
+
+/**
+ * Толщина потолка. Потолок — плита под перекрытием, а не плоскость: плоскость лежала на одной высоте с низом
+ * перекрытия верхнего этажа и мерцала с ним (z-fighting), а у проёма над лестницей не было видно толщины.
+ */
+const CEILING_THICKNESS = 0.06;
+/** Цвет боков перекрытия между этажами — как штукатурка потолка. */
+const SLAB_EDGE = '#efe6da';
+
+/** Потолок по контуру этажа, с проёмами над лестницами — сквозь них видно этаж выше. Верх — на высоте стен. */
+function ceilingGeometry(plan: RoomPlan, openings: { x: number; z: number; w: number; h: number }[]) {
+  const shape = planShape(plan, WALL_THICKNESS, -1);
+  const { width, depth } = roomDimensions(plan.size);
+  for (const rect of openings) {
+    const [x0, x1] = [rect.x * CELL_SIZE - width / 2, (rect.x + rect.w) * CELL_SIZE - width / 2];
+    const [z0, z1] = [rect.z * CELL_SIZE - depth / 2, (rect.z + rect.h) * CELL_SIZE - depth / 2];
+    shape.holes.push(new Path([new Vector2(x0, z0), new Vector2(x1, z0), new Vector2(x1, z1), new Vector2(x0, z1)]));
+  }
+  // Выдавливание вдоль z после поворота уходит вниз: плита от WALL_HEIGHT − толщина до WALL_HEIGHT.
+  return new ExtrudeGeometry(shape, { depth: CEILING_THICKNESS, bevelEnabled: false }).rotateX(Math.PI / 2);
+}
+
+/** Перила вокруг проёма: высота и цвет. */
+const RAILING = { height: 0.95, thickness: 0.06, spacing: 0.14, color: '#7b5a42' };
 
 /** Насколько пол комнаты поверх общей плиты: чтобы поверхности не мерцали. Ковры и сетка — ещё выше. */
 const ROOM_FLOOR_LIFT = 0.002;

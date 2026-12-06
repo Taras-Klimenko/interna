@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Track } from '@interna/shared';
 import { useWorldStore } from '../store/worldStore';
+import { allObjects } from '../scene/levels';
 import { useInteractionStore } from '../store/interactionStore';
 import { trackFiles } from '../storage/files';
 
@@ -79,7 +80,7 @@ export function unlockAudio() {
 
 function playlistOf(speakerId: string | null): Track[] {
   if (!speakerId) return [];
-  return useWorldStore.getState().world.objects.find((o) => o.id === speakerId)?.state.media?.playlist ?? [];
+  return allObjects(useWorldStore.getState().world).find((o) => o.id === speakerId)?.state.media?.playlist ?? [];
 }
 
 async function startPlayback() {
@@ -113,7 +114,7 @@ export async function resume(speakerId: string) {
   const state = useMusicStore.getState();
   if (state.speakerId === speakerId && state.trackId && audio.src) return startPlayback();
   const playlist = playlistOf(speakerId);
-  const current = useWorldStore.getState().world.objects.find((o) => o.id === speakerId)?.state.media?.current;
+  const current = allObjects(useWorldStore.getState().world).find((o) => o.id === speakerId)?.state.media?.current;
   const trackId = playlist.find((t) => t.id === current)?.id ?? playlist[0]?.id;
   if (trackId) await playTrack(speakerId, trackId);
 }
@@ -157,14 +158,14 @@ export function stop() {
  */
 export function syncPlayerWithWorld() {
   const usedIds = new Set(
-    useWorldStore.getState().world.objects.flatMap((o) => o.state.media?.playlist.map((t) => t.id) ?? []),
+    allObjects(useWorldStore.getState().world).flatMap((o) => o.state.media?.playlist.map((t) => t.id) ?? []),
   );
   void trackFiles.removeUnused(usedIds).catch(() => undefined);
 
   return useWorldStore.subscribe((state) => {
     const { speakerId, trackId } = useMusicStore.getState();
     if (!speakerId) return;
-    const speaker = state.world.objects.find((o) => o.id === speakerId);
+    const speaker = allObjects(state.world).find((o) => o.id === speakerId);
     if (!speaker?.state.media?.playlist.some((t) => t.id === trackId)) stop();
   });
 }

@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import type { PerspectiveCamera } from 'three';
+import { MathUtils, type PerspectiveCamera } from 'three';
 import { CELL_SIZE } from '@interna/shared';
 import { useWorldStore } from '../store/worldStore';
 import { useUiStore } from '../store/uiStore';
 import { useInteractionStore } from '../store/interactionStore';
 import { buildOccupancy, findPath, nearestWalkable, type Occupancy } from '../character/pathfinding';
 import { cellCenter, roomDimensions, worldToCell } from './grid';
-import { EYE_HEIGHT, canStand, player } from './player';
+import { EYE_HEIGHT, PLAYER_RADIUS, canStand, player } from './player';
+import { activeLevel, activeOffset } from './levels';
+import { floorHeightAt, isStairs, stairsLayout } from './stairs';
+import { houseOf } from './roomPlan';
+import type { RoomConfig } from '@interna/shared';
 import { goForWalk, steppedIntoDoor } from '../interaction/walks';
 
 const FOV = 70;
@@ -33,11 +37,22 @@ export function FirstPersonRig() {
   const plan = useWorldStore((s) => s.world.room);
   const room = plan.size;
   const objects = useWorldStore((s) => s.world.objects);
-  const blocked = useMemo(() => buildOccupancy(plan, objects), [plan, objects]);
+  // По лестнице вы ходите сами (персонаж — по своему маршруту): её клетки для вас проходимы.
+  const blocked = useMemo(() => {
+    const occupancy = buildOccupancy(plan, objects);
+    for (const object of objects) {
+      if (!isStairs(object.defId)) continue;
+      const { cells } = stairsLayout(object);
+      for (let z = cells.z; z < cells.z + cells.h; z++) for (let x = cells.x; x < cells.x + cells.w; x++) if (occupancy.cells[z]) occupancy.cells[z]![x] = false;
+    }
+    return occupancy;
+  }, [plan, objects]);
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
   const keys = useRef(new Set<string>());
   const stuck = useRef(0);
+  /** Высота глаз в сцене — плавно: на ступенях и при смене этажа камера не дёргается. */
+  const eye = useRef<number | null>(null);
 
   // Вход: камера на высоте глаз, шире угол обзора. Выход: возвращаем как было (диорама сама поставит камеру на место).
   useEffect(() => {
@@ -155,6 +170,13 @@ export function FirstPersonRig() {
       goForWalk(useUiStore.getState().biome);
     }
 
+    // Лестница: поднялись до верха и шагнули дальше — вы на этаже выше; шагнули с площадки в проём — на этаже ниже.
+    if ((dx || dz) && changeFloor(player.x, player.z, dx, dz)) {
+      player.route = [];
+      useUiStore.getState().setWalkGoal(null);
+      return;
+    }
+
     if (dx || dz) {
       const before = { x: player.x, z: player.z };
       // По осям отдельно: упёрлись в стол — скользим вдоль него.
@@ -169,12 +191,72 @@ export function FirstPersonRig() {
       }
     }
 
-    camera.position.set(player.x, EYE_HEIGHT, player.z);
+    // Вы стоите на открытом этаже: его сдвиг в сцене.
+    const local = activeOffset();
+    const { world } = useWorldStore.getState();
+    player.y = floorHeightAt(world.objects, world.room.size, player.x, player.z);
+    const eyeY = player.y + EYE_HEIGHT + local.y;
+    eye.current = eye.current === null ? eyeY : MathUtils.damp(eye.current, eyeY, 14, delta);
+    camera.position.set(player.x + local.x, eye.current, player.z + local.z);
     camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
   });
 
   return <PlayerFloorPicker blocked={blocked} />;
 }
+
+/**
+ * Переход между этажами по лестнице. Наверху: вы на лестнице этого этажа, почти на верхней ступени, и шаг уводит
+ * за её верхний край — переходите на этаж выше, на площадку. Внизу: стоите на площадке этажа и шагаете в проём —
+ * переходите на этаж ниже, на верхнюю ступень. Точка в сцене при этом не меняется — меняется только этаж.
+ */
+function changeFloor(x: number, z: number, dx: number, dz: number) {
+  const store = useWorldStore.getState();
+  const { world } = store;
+  const level = activeLevel(world);
+  const size = world.room.size;
+  const toCell = (px: number, pz: number) => ({ x: Math.floor((px + (size.w * CELL_SIZE) / 2) / CELL_SIZE), z: Math.floor((pz + (size.h * CELL_SIZE) / 2) / CELL_SIZE) });
+  const here = toCell(x, z);
+  // Смотрим на радиус тела вперёд: в край ступени (или перил) тело упирается раньше, чем туда дойдёт его центр.
+  const len = Math.hypot(dx, dz);
+  const reach = PLAYER_RADIUS + 0.02;
+  const next = toCell(x + (dx / len) * reach, z + (dz / len) * reach);
+  if (next.x === here.x && next.z === here.z) return false;
+  // На новом этаже вы уже в следующей клетке и не задеваете ту, откуда пришли (там проём или стена).
+  const move = (to: number) => {
+    const margin = PLAYER_RADIUS + 0.01;
+    const edge = (cell: number, count: number) => cell * CELL_SIZE - (count * CELL_SIZE) / 2;
+    const into = (value: number, cell: number, count: number) => Math.min(Math.max(value, edge(cell, count) + margin), edge(cell + 1, count) - margin);
+    const before = activeOffset();
+    const scene = {
+      x: (next.x !== here.x ? into(x, next.x, size.w) : x) + before.x,
+      z: (next.z !== here.z ? into(z, next.z, size.h) : z) + before.z,
+    };
+    store.setLevel(to);
+    const after = activeOffset();
+    player.x = scene.x - after.x;
+    player.z = scene.z - after.z;
+  };
+
+  // Вверх: с лестницы этого этажа за её верхний край.
+  const climbing = world.objects.find((object) => isStairs(object.defId) && inside(stairsLayout(object).cells, here) && inside(stairsLayout(object).landing, next));
+  if (climbing && floorHeightAt(world.objects, size, x, z) > LEVEL_STEP_TOP) {
+    move(level + 1);
+    return true;
+  }
+  // Вниз: с площадки в проём над лестницей нижнего этажа.
+  const house = houseOf(world.room as RoomConfig);
+  if (level > 0 && house.wellAt(next.x, next.z) && house.openToWell(here.x, here.z, next.x, next.z)) {
+    move(level - 1);
+    return true;
+  }
+  return false;
+}
+
+/** Выше этой высоты на лестнице вы уже почти наверху — можно шагнуть на этаж выше. */
+const LEVEL_STEP_TOP = 2.4;
+
+const inside = (rect: { x: number; z: number; w: number; h: number }, cell: { x: number; z: number }) =>
+  cell.x >= rect.x && cell.z >= rect.z && cell.x < rect.x + rect.w && cell.z < rect.z + rect.h;
 
 /** Ставит вас в комнату: у передней стены, ближе к углу, откуда смотрела диорама, лицом к середине. */
 function placePlayer(blocked: Occupancy, room: { w: number; h: number }) {
@@ -207,15 +289,17 @@ function PlayerFloorPicker({ blocked }: { blocked: Occupancy }) {
     if (e.delta > CLICK_TOLERANCE_PX) return;
     useInteractionStore.getState().select(null);
     const from = worldToCell(player.x, player.z, room);
-    const to = worldToCell(e.point.x, e.point.z, room);
+    const local = activeOffset();
+    const point = { x: e.point.x - local.x, z: e.point.z - local.z };
+    const to = worldToCell(point.x, point.z, room);
     if (!from || !to) return;
     const cells = findPath(blocked, from, to);
     if (!cells) return;
     const route = cells.map((c) => cellCenter(c, room));
     // Последняя точка — ровно туда, куда кликнули, если там можно стоять.
-    if (canStand(e.point.x, e.point.z, blocked, room)) {
-      if (route.length > 0) route[route.length - 1] = { x: e.point.x, z: e.point.z };
-      else route.push({ x: e.point.x, z: e.point.z });
+    if (canStand(point.x, point.z, blocked, room)) {
+      if (route.length > 0) route[route.length - 1] = point;
+      else route.push(point);
     }
     player.route = route;
     useUiStore.getState().setWalkGoal(route.at(-1) ?? null);

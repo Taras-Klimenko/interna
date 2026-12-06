@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { SettingsPanel } from './SettingsPanel';
 import { RoomTabs } from './RoomTabs';
+import { LevelTabs, openLevel } from './LevelTabs';
 import { useUiStore, type Biome } from '../store/uiStore';
 import { BIOME_LABELS } from '../field/biomes';
 import { findEntrance } from '../field/home';
+import { activeLevel, groundObjects } from '../scene/levels';
 import { addEntrance, goForWalk, goHome } from '../interaction/walks';
 import { PHASE_ICONS, PHASE_LABELS, phaseOf } from '../scene/timeOfDay';
 import { useRoomHour } from './useRoomHour';
@@ -74,6 +76,11 @@ export function Hud() {
         setEditing(!useEditorStore.getState().active);
       } else if (key === 'KeyF' && !useEditorStore.getState().active) setFirstPerson(!inside);
       else if (key === 'KeyT') cycleTimeMode();
+      // Этажи: выше и ниже. Изнутри — только по лестнице.
+      else if ((key === 'PageUp' || key === 'PageDown') && !inside) {
+        e.preventDefault();
+        openLevel(activeLevel(useWorldStore.getState().world) + (key === 'PageUp' ? 1 : -1));
+      }
       else if (key === 'KeyC' && !useEditorStore.getState().active && useAccountStore.getState().status !== 'disabled') {
         const chat = useChatStore.getState();
         if (chat.open) chat.closeChat();
@@ -201,6 +208,7 @@ export function Hud() {
       </div>
 
       {!outside && !firstPerson && !building && <RoomTabs />}
+      {!outside && !building && <LevelTabs />}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
       {walkMenu && (
         <WalkMenu
@@ -263,7 +271,7 @@ function WalkMenu({ current, onPick, onClose }: { current: Biome | null; onPick:
   }, [onClose]);
 
   // Двери на улицу ещё нет — предложим поставить.
-  const noDoor = useWorldStore((s) => !findEntrance(s.world.objects)) && current === null;
+  const noDoor = useWorldStore((s) => !findEntrance(groundObjects(s.world))) && current === null;
 
   return (
     <div className="walk-menu" role="menu" aria-label="Куда пойти">

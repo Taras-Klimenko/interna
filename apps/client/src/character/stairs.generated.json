@@ -1,0 +1,12 @@
+{
+  "Stairs_Up_Loop": {
+    "duration": 1.3667,
+    "rise": 0.4374,
+    "steps": 2
+  },
+  "Stairs_Down_Loop": {
+    "duration": 0.9333,
+    "rise": -0.4585,
+    "steps": 2
+  }
+}

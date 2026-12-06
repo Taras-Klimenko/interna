@@ -145,7 +145,7 @@ export function canPlace(
       if (!def.mount) continue;
       // Настенный предмет — у своей стены всей шириной: рамка с поворотом 0 смотрит в +z, значит, стена у неё за спиной, в −z.
       const wall = wallBehind(house, x, z, query.rotation);
-      if (!wall || (wall === 'inner' && needsOuterWall(query.defId))) return false;
+      if (!wall || wall === 'railing' || (wall === 'inner' && needsOuterWall(query.defId))) return false;
     }
   }
 
@@ -161,6 +161,21 @@ export function canPlace(
   }
 
   const flat = def.height < FLAT_HEIGHT;
+  // Перед нижней ступенью лестницы — пол той же комнаты, и туда можно подойти.
+  if (def.components.some((c) => c.type === 'stairs')) {
+    const front = facingOf(query.rotation);
+    const fpEntry = front.z === 1 ? { x: pos.x, z: pos.z + size.h, w: size.w, h: 1 } : front.z === -1 ? { x: pos.x, z: pos.z - 1, w: size.w, h: 1 } : front.x === -1 ? { x: pos.x - 1, z: pos.z, w: 1, h: size.h } : { x: pos.x + size.w, z: pos.z, w: 1, h: size.h };
+    for (let dz = 0; dz < fpEntry.h; dz++) {
+      for (let dx = 0; dx < fpEntry.w; dx++) {
+        const [x, z] = [fpEntry.x + dx, fpEntry.z + dz];
+        if (house.roomAt(x, z) !== roomIndex || house.wallBetween(x - front.x, z - front.z, x, z)) return false;
+      }
+    }
+    for (const other of objects) {
+      if (other.id === query.ignoreId || isFlat(other.defId) || CATALOG[other.defId]?.mount) continue;
+      if (overlaps(fpEntry, { w: fpEntry.w, h: fpEntry.h }, other.pos, footprintOf(other.defId, other.rotation))) return false;
+    }
+  }
   for (const other of objects) {
     if (other.id === query.ignoreId) continue;
     const otherDef = CATALOG[other.defId];

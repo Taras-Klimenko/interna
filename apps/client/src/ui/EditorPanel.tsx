@@ -8,6 +8,7 @@ import { RoomPlanEditor } from './RoomPlanEditor';
 import { PlanDraw } from './PlanDraw';
 import { BuildBar } from './BuildBar';
 import { useUiStore } from '../store/uiStore';
+import { MAX_LEVELS, activeLevel, levelName, levelsOf } from '../scene/levels';
 import { houseOf, roomCount, roomName, roomSurfaces } from '../scene/roomPlan';
 import { FLOOR_STYLES, WALL_STYLES, floorStyle, surfacePreview, wallStyle, type SurfaceStyle } from '../scene/roomStyles';
 
@@ -18,6 +19,9 @@ const meters = (cells: number) => (cells * CELL_SIZE).toLocaleString('ru-RU', { 
 const sizeLabel = (fp: GridSize) => `${meters(fp.w)} × ${meters(fp.h)} м`;
 
 const CATALOG_ITEMS = Object.values(CATALOG);
+/** Входная дверь — только на первом этаже: снаружи она стоит на земле. */
+const UPSTAIRS_ITEMS = CATALOG_ITEMS.filter((def) => !def.components.some((c) => c.type === 'entrance'));
+const hasStairs = (def: (typeof CATALOG_ITEMS)[number]) => def.components.some((c) => c.type === 'stairs');
 
 /** Панель режима расстановки: каталог предметов и действия с выбранным предметом. */
 export function EditorPanel() {
@@ -31,6 +35,9 @@ export function EditorPanel() {
   const resetRoom = useWorldStore((s) => s.resetRoom);
   const [collapsed, setCollapsed] = useState(isNarrow);
   const [tab, setTab] = useState<'furniture' | 'room'>('furniture');
+  const upstairs = useWorldStore((s) => activeLevel(s.world) > 0);
+  // Лестница ведёт на этаж выше — на верхнем этаже её не поставить.
+  const topFloor = useWorldStore((s) => levelsOf(s.world).at(-1)!.level === activeLevel(s.world));
 
   // Клавиши режима расстановки.
   useEffect(() => {
@@ -96,7 +103,7 @@ export function EditorPanel() {
           <section className="panel-section">
             <h3>Каталог</h3>
             <ul className="catalog">
-              {CATALOG_ITEMS.map((def) => (
+              {(upstairs ? UPSTAIRS_ITEMS : CATALOG_ITEMS).filter((def) => !topFloor || !hasStairs(def)).map((def) => (
                 <li key={def.id}>
                   <button
                     type="button"
@@ -116,6 +123,10 @@ export function EditorPanel() {
 
           {tab === 'room' && (
           <>
+          <section className="panel-section">
+            <h3>Этажи</h3>
+            <LevelControls />
+          </section>
           <section className="panel-section">
             <h3>Размер и форма</h3>
             <RoomPlanEditor />
@@ -159,6 +170,47 @@ export function EditorPanel() {
 
       {buildTool && <BuildBar tool={buildTool} />}
       {drawing ? <PlanDraw /> : <Notice notice={notice} />}
+    </>
+  );
+}
+
+/** Этажи: достроить сверху, убрать верхний. План и вещи у каждого этажа свои; открыт тот, что выбран слева. */
+function LevelControls() {
+  const world = useWorldStore((s) => s.world);
+  const levels = levelsOf(world);
+  const active = activeLevel(world);
+  const top = levels.at(-1)!;
+  const notify = useEditorStore.getState().notify;
+  return (
+    <>
+      <p className="plan-summary">
+        {levels.length === 1 ? 'Дом в один этаж' : `Этажей: ${levels.length}, открыт ${levelName(active).toLowerCase()}`}
+      </p>
+      <div className="chip-row plan-actions">
+        <button
+          type="button"
+          className="chip"
+          disabled={levels.length >= MAX_LEVELS}
+          onClick={() => {
+            if (useWorldStore.getState().addLevel()) notify(`Достроен ${levelName(top.level + 1).toLowerCase()} — по контуру нижнего, одной комнатой`);
+          }}
+        >
+          ＋ Этаж сверху
+        </button>
+        {levels.length > 1 && (
+          <button
+            type="button"
+            className="chip"
+            onClick={() => {
+              const refusal = useWorldStore.getState().removeLevel();
+              notify(refusal ?? `${levelName(top.level)} убран`);
+            }}
+          >
+            Убрать {levelName(top.level).toLowerCase()}
+          </button>
+        )}
+      </div>
+      {levels.length > 1 && <p className="panel-note">Чтобы ходить между этажами, поставьте лестницу из каталога на нижнем этаже: наверху над ней появится проём.</p>}
     </>
   );
 }

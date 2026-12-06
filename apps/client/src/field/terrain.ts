@@ -43,8 +43,8 @@ const noise = new SimplexNoise({ random: random(SEED) });
 /** Высота земли в точке: пологие холмы, у дома (около нуля) — почти ровно. */
 export function heightAt(x: number, z: number) {
   const hills = noise.noise(x / 70, z / 70) * 2.4 + noise.noise(x / 23, z / 23) * 0.55 + noise.noise(x / 9, z / 9) * 0.12;
-  // У дома (он стоит за вашей спиной) земля ровная, дальше холмы набирают силу.
-  const calm = Math.min(1, Math.max(0, Math.hypot(x, z - 8) - 11) / 16);
+  // У двери домой (она за вашей спиной) земля ровная, дальше холмы набирают силу.
+  const calm = Math.min(1, Math.max(0, Math.hypot(x, z - 4) - 5) / 16);
   return hills * calm;
 }
 
@@ -97,8 +97,8 @@ const TRUNK_RADIUS = 0.35;
 const CLEARING = 10;
 /** Дверь вашего дома на прогулке: позади места, откуда она начинается, лицом в поле. */
 export const MEADOW_HOME = { x: 0, z: 4.4, out: { x: 0, z: -1 } };
-/** Где может стоять дом (он бывает до 12 × 12 м): тут ничего крупного не растёт. */
-const nearHome = (x: number, z: number) => z > 2 && Math.hypot(x, z - 11) < 18;
+/** У двери домой ничего крупного не растёт. */
+const nearHome = (x: number, z: number) => Math.hypot(x - MEADOW_HOME.x, z - MEADOW_HOME.z) < 5;
 
 const pick = <T>(list: T[], value: number) => list[Math.min(list.length - 1, Math.floor(value * list.length))]!;
 

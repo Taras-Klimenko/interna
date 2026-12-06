@@ -8,6 +8,7 @@ import { useWorldStore } from '../store/worldStore';
 import { roomDimensions } from '../scene/grid';
 import { DOOR_WIDTH, MAX_SIDE } from '../scene/roomPlan';
 import { startWork } from './customPlan';
+import { activeOffset } from '../scene/levels';
 import { previewOf, strokeOf, type Point, type StrokePreview } from './strokes';
 
 const FLOOR = new Plane(new Vector3(0, 1, 0), 0);
@@ -45,9 +46,11 @@ export function BuildController() {
       const rect = canvas.getBoundingClientRect();
       ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, get().camera);
+      const local = activeOffset();
+      FLOOR.constant = -local.y;
       if (!raycaster.ray.intersectPlane(FLOOR, hit)) return null;
       const { width, depth } = roomDimensions(live.current.room.size);
-      return { u: (hit.x + width / 2) / CELL_SIZE, v: (hit.z + depth / 2) / CELL_SIZE };
+      return { u: (hit.x - local.x + width / 2) / CELL_SIZE, v: (hit.z - local.z + depth / 2) / CELL_SIZE };
     };
     const update = (next: typeof drag) => {
       live.current.drag = next;

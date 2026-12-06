@@ -23,6 +23,7 @@ import { startIdleLife } from './chat/idle';
 import { bookFiles, coverFiles, photoFiles } from './storage/files';
 import { useReaderStore } from './store/readerStore';
 import { useWorldStore } from './store/worldStore';
+import { allObjects } from './scene/levels';
 import { isDarkHour } from './scene/timeOfDay';
 import { useRoomHour } from './ui/useRoomHour';
 import { syncPlayerWithWorld } from './audio/player';
@@ -94,10 +95,12 @@ export function App() {
 
   // Фото, которые больше не висят ни в одной рамке (рамку убрали, комнату сбросили), удаляем при запуске.
   useEffect(() => {
-    const used = useWorldStore.getState().world.objects.flatMap((o) => o.state.display?.photo?.id ?? []);
+    // Вещи всех этажей: фото на втором этаже — тоже «висит».
+    const everything = allObjects(useWorldStore.getState().world);
+    const used = everything.flatMap((o) => o.state.display?.photo?.id ?? []);
     void photoFiles.removeUnused(new Set(used)).catch(() => undefined);
     // То же с книгами из файлов: шкаф убрали или комнату сбросили.
-    const books = new Set(useWorldStore.getState().world.objects.flatMap((o) => o.state.container ?? []).filter((b) => b.file).map((b) => b.id));
+    const books = new Set(everything.flatMap((o) => o.state.container ?? []).filter((b) => b.file).map((b) => b.id));
     void bookFiles.removeUnused(books).catch(() => undefined);
     void coverFiles.removeUnused(books).catch(() => undefined);
   }, []);

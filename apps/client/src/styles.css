@@ -2681,3 +2681,67 @@ button {
     bottom: 250px;
   }
 }
+
+/* Переключатель этажей */
+.level-tabs {
+  position: absolute;
+  top: 50%;
+  left: 16px;
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  transform: translateY(-50%);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(74, 59, 49, 0.1);
+}
+
+.level-tabs button {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.level-tabs button:hover {
+  background: rgba(201, 132, 95, 0.12);
+}
+
+.level-tabs button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Точка — здесь персонаж. */
+.level-tabs-here {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6fbf73;
+  box-shadow: 0 0 0 1.5px var(--panel);
+}
+
+@media (max-width: 767px) {
+  .level-tabs {
+    top: 160px;
+    left: 12px;
+    transform: none;
+  }
+
+  .level-tabs button {
+    width: 42px;
+    height: 42px;
+  }
+}

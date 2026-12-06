@@ -27,7 +27,9 @@ export type ComponentDef =
   | { type: 'needs'; need: 'water' }
   | { type: 'window' }
   /** Вход с улицы. */
-  | { type: 'entrance' };
+  | { type: 'entrance' }
+  /** Лестница на этаж выше. */
+  | { type: 'stairs' };
 
 /** Описание типа предмета в каталоге (статично, в коде). */
 export interface ObjectDef {
@@ -184,6 +186,10 @@ export interface HouseRoom {
 export interface RoomConfig {
   /** Размер комнаты в клетках (с вырезом — габариты). */
   size: GridSize;
+  /** Лестницы на этом этаже и с этажа ниже — выводятся из вещей (scene/stairs.ts), руками не правятся. */
+  stairs?: StairsInfo;
+  /** Где клетка (0, 0) этого этажа на сетке первого этажа. У первого этажа нет. */
+  at?: GridPos;
   /** Нет — обычная прямоугольная комната. */
   shape?: RoomShape;
   /** Нет — одна комната на весь пол. */
@@ -221,6 +227,8 @@ export interface Character {
   personality: string;
   /** Последняя клетка, где персонаж стоял. */
   pos: GridPos;
+  /** На каком этаже (0 — первый). */
+  level?: number;
 }
 
 export interface World {
@@ -230,4 +238,32 @@ export interface World {
   character: Character;
   /** Знакомство пройдено (выбраны комната и персонаж). false — новый мир, покажем онбординг. */
   onboarded?: boolean;
+  /** Какой этаж открыт (его план и вещи — в room и objects). Нет — первый. */
+  level?: number;
+  /** Остальные этажи. */
+  levels?: StoredLevel[];
+}
+
+interface CellRectData {
+  x: number;
+  z: number;
+  w: number;
+  h: number;
+}
+
+/** Лестницы этажа в его клетках. */
+export interface StairsInfo {
+  /** Проёмы в полу над лестницами с нижнего этажа и площадки за ними. */
+  wells: (CellRectData & { landing: CellRectData })[];
+  /** Входы перед нижними ступенями лестниц этого этажа. */
+  entries: CellRectData[];
+  /** Сами лестницы этого этажа: над ними в потолке проём. */
+  openings: CellRectData[];
+}
+
+/** Этаж, который сейчас не открыт. */
+export interface StoredLevel {
+  level: number;
+  room: RoomConfig;
+  objects: PlacedObject[];
 }

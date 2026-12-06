@@ -9,4 +9,6 @@ dist/
 # Исходники ассетов: архивы и распакованные наборы не коммитим, только результат сборки в apps/client/public/models
 assets/source/**/*.zip
 assets/source/**/_unpacked/
+# Исходники Mixamo: по условиям Adobe их нельзя распространять отдельно — в git только собранный GLB.
+assets/source/characters/mixamo/
 assets/.work/
